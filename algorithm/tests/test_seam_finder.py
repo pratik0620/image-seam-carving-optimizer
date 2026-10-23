@@ -26,7 +26,11 @@ import unittest
 import numpy as np
 
 from algorithm.energy import compute_energy
-from algorithm.seam_finder import find_vertical_seam, get_seam_energy
+from algorithm.seam_finder import (
+    find_horizontal_seam,
+    find_vertical_seam,
+    get_seam_energy,
+)
 
 
 def _brute_force_optimal_cost(energy_map: np.ndarray) -> float:
@@ -355,6 +359,59 @@ class TestSeamFinder(unittest.TestCase):
         self.assertTrue(np.all(np.abs(np.diff(seam)) <= 1))
         # The optimal seam should route through low-energy (dark) areas, avoiding column 15
         self.assertTrue(15 not in seam)
+
+    # --- 16. Horizontal Seam Finding Tests ---
+
+    def test_find_horizontal_seam_known_result(self) -> None:
+        """Finds the optimal horizontal seam on a 3x3 energy grid."""
+        # Row 0: [9, 9, 9]
+        # Row 1: [1, 2, 1]  <- minimal horizontal path
+        # Row 2: [9, 9, 9]
+        energy = np.array([
+            [9.0, 9.0, 9.0],
+            [1.0, 2.0, 1.0],
+            [9.0, 9.0, 9.0],
+        ], dtype=np.float64)
+
+        seam = find_horizontal_seam(energy)
+
+        expected = np.array([1, 1, 1], dtype=np.int64)
+        np.testing.assert_array_equal(seam, expected)
+        self.assertEqual(seam.shape, (3,))
+
+    def test_find_horizontal_seam_properties_and_bounds(self) -> None:
+        """Horizontal seam has shape (W,), dtype int64, row indices in [0, H-1], and |diff| <= 1."""
+        height, width = 15, 25
+        rng = np.random.default_rng(seed=888)
+        energy = rng.uniform(0.0, 100.0, (height, width))
+
+        seam = find_horizontal_seam(energy)
+
+        self.assertEqual(seam.shape, (width,))
+        self.assertTrue(np.issubdtype(seam.dtype, np.integer))
+        self.assertTrue(np.all(seam >= 0))
+        self.assertTrue(np.all(seam < height))
+        self.assertTrue(np.all(np.abs(np.diff(seam)) <= 1))
+
+    def test_find_horizontal_seam_rejects_invalid_inputs(self) -> None:
+        """find_horizontal_seam rejects non-arrays, 1D/3D arrays, empty arrays, and NaNs."""
+        with self.assertRaises(TypeError):
+            find_horizontal_seam([[1.0, 2.0]])  # type: ignore
+
+        with self.assertRaises(ValueError):
+            find_horizontal_seam(np.zeros((5, 5, 3)))
+
+        with self.assertRaises(ValueError):
+            find_horizontal_seam(np.zeros((0, 5)))
+
+        with self.assertRaises(ValueError):
+            find_horizontal_seam(np.zeros((5, 0)))
+
+        nan_map = np.ones((4, 4))
+        nan_map[1, 1] = np.nan
+        with self.assertRaises(ValueError):
+            find_horizontal_seam(nan_map)
+
 
 
 if __name__ == "__main__":

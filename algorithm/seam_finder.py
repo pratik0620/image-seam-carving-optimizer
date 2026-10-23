@@ -197,3 +197,41 @@ def get_seam_energy(energy_map: np.ndarray, seam: np.ndarray) -> float:
         raise ValueError(f"Seam contains column indices out of bounds [0, {width - 1}]")
 
     return float(np.sum(energy_map[row_indices, seam]))
+
+
+def find_horizontal_seam(energy_map: np.ndarray) -> np.ndarray:
+    """Find the minimum-energy connected horizontal seam in a 2D energy map.
+
+    A horizontal seam is an array of row indices of length W such that:
+      - 0 <= seam[x] < H for all 0 <= x < W
+      - abs(seam[x] - seam[x - 1]) <= 1 for all 1 <= x < W
+      - The cumulative energy sum_{x=0}^{W-1} energy_map[seam[x], x] is minimized.
+
+    Reuses find_vertical_seam by transposing the 2D energy map from shape (H, W) to (W, H).
+
+    Args:
+        energy_map: 2D NumPy array of shape (height, width) with non-negative numeric energy.
+
+    Returns:
+        np.ndarray: 1D NumPy array of shape (width,) and dtype int64 containing
+                    the row indices of the optimal horizontal seam.
+
+    Raises:
+        TypeError: If energy_map is not a NumPy ndarray.
+        ValueError: If energy_map is not 2-dimensional, has empty dimensions,
+                    contains non-numeric data, contains NaN/inf, or has negative values.
+    """
+    if not isinstance(energy_map, np.ndarray):
+        raise TypeError(
+            f"Expected energy_map to be a numpy.ndarray, got {type(energy_map).__name__}"
+        )
+
+    if energy_map.ndim != 2:
+        raise ValueError(
+            f"Expected 2-dimensional energy map of shape (height, width), got ndim={energy_map.ndim}"
+        )
+
+    # find_vertical_seam validates non-zero dimensions, non-negativity, finiteness, dtype, etc.
+    # on the transposed energy map of shape (W, H).
+    return find_vertical_seam(energy_map.T)
+

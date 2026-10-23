@@ -33,7 +33,7 @@ import numpy as np
 
 from algorithm.energy import compute_energy
 from algorithm.seam_finder import find_vertical_seam
-from algorithm.seam_removal import remove_vertical_seam
+from algorithm.seam_removal import remove_horizontal_seam, remove_vertical_seam
 
 
 class TestSeamRemoval(unittest.TestCase):
@@ -357,6 +357,204 @@ class TestSeamRemoval(unittest.TestCase):
             rem_x = seam[y]
             np.testing.assert_array_equal(carved[y, :rem_x], img[y, :rem_x])
             np.testing.assert_array_equal(carved[y, rem_x:], img[y, rem_x + 1:])
+
+    # =========================================================================
+    # --- Horizontal Seam Removal Tests ---
+    # =========================================================================
+
+    def test_remove_horizontal_seam_known_result(self) -> None:
+        """Remove a known horizontal seam from a 4x3 image and verify exact pixels."""
+        # Shape: (4, 3, 3)
+        # Column 0: remove row 1
+        # Column 1: remove row 2
+        # Column 2: remove row 1
+        img = np.arange(36, dtype=np.uint8).reshape((4, 3, 3))
+        seam = np.array([1, 2, 1], dtype=np.int64)
+
+        result = remove_horizontal_seam(img, seam)
+
+        self.assertEqual(result.shape, (3, 3, 3))
+        self.assertEqual(result.dtype, np.uint8)
+
+        # Expected Column 0: original rows 0, 2, 3
+        np.testing.assert_array_equal(result[:, 0, :], img[[0, 2, 3], 0, :])
+        # Expected Column 1: original rows 0, 1, 3
+        np.testing.assert_array_equal(result[:, 1, :], img[[0, 1, 3], 1, :])
+        # Expected Column 2: original rows 0, 2, 3
+        np.testing.assert_array_equal(result[:, 2, :], img[[0, 2, 3], 2, :])
+
+    def test_remove_horizontal_seam_output_shape_and_dtype(self) -> None:
+        """Output shape is strictly (H - 1, W, 3) and dtype is uint8."""
+        height, width = 7, 10
+        img = np.zeros((height, width, 3), dtype=np.uint8)
+        seam = np.full(width, 3, dtype=np.int64)
+
+        result = remove_horizontal_seam(img, seam)
+
+        self.assertEqual(result.shape, (height - 1, width, 3))
+        self.assertEqual(result.dtype, np.uint8)
+
+    def test_remove_horizontal_seam_pixel_correspondence(self) -> None:
+        """Verify each output pixel matches original pixel before or after removed row."""
+        height, width = 8, 6
+        rng = np.random.default_rng(seed=123)
+        img = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
+        seam = np.array([2, 3, 3, 4, 3, 2], dtype=np.int64)
+
+        result = remove_horizontal_seam(img, seam)
+
+        self.assertEqual(result.shape, (height - 1, width, 3))
+        for x in range(width):
+            rem_y = seam[x]
+            # Above seam: unchanged row indices
+            np.testing.assert_array_equal(result[:rem_y, x, :], img[:rem_y, x, :])
+            # Below seam: shifted up by one row
+            np.testing.assert_array_equal(result[rem_y:, x, :], img[rem_y + 1:, x, :])
+
+    def test_remove_horizontal_seam_varying_rows(self) -> None:
+        """Removing a zigzag seam across columns carves the correct path."""
+        height, width = 5, 5
+        img = np.arange(height * width * 3, dtype=np.uint8).reshape((height, width, 3))
+        seam = np.array([0, 1, 2, 1, 0], dtype=np.int64)
+
+        result = remove_horizontal_seam(img, seam)
+
+        self.assertEqual(result.shape, (height - 1, width, 3))
+        for x in range(width):
+            r = seam[x]
+            np.testing.assert_array_equal(result[:r, x], img[:r, x])
+            np.testing.assert_array_equal(result[r:, x], img[r + 1:, x])
+
+    def test_remove_horizontal_seam_edge_rows(self) -> None:
+        """Top edge (row 0) and bottom edge (row H - 1) seams carve correctly."""
+        height, width = 6, 4
+        img = np.arange(height * width * 3, dtype=np.uint8).reshape((height, width, 3))
+
+        # Top boundary seam: row 0
+        top_seam = np.zeros(width, dtype=np.int64)
+        top_res = remove_horizontal_seam(img, top_seam)
+        self.assertEqual(top_res.shape, (height - 1, width, 3))
+        np.testing.assert_array_equal(top_res, img[1:, :, :])
+
+        # Bottom boundary seam: row H - 1
+        bottom_seam = np.full(width, height - 1, dtype=np.int64)
+        bottom_res = remove_horizontal_seam(img, bottom_seam)
+        self.assertEqual(bottom_res.shape, (height - 1, width, 3))
+        np.testing.assert_array_equal(bottom_res, img[:-1, :, :])
+
+    def test_remove_horizontal_seam_one_column_image(self) -> None:
+        """A Hx1 image (width=1, height >= 2) can have a horizontal seam removed."""
+        img = np.array([[[10, 20, 30]], [[40, 50, 60]], [[70, 80, 90]]], dtype=np.uint8)
+        seam = np.array([1], dtype=np.int64)
+
+        result = remove_horizontal_seam(img, seam)
+
+        self.assertEqual(result.shape, (2, 1, 3))
+        expected = np.array([[[10, 20, 30]], [[70, 80, 90]]], dtype=np.uint8)
+        np.testing.assert_array_equal(result, expected)
+
+    def test_remove_horizontal_seam_rejects_height_less_than_two(self) -> None:
+        """Images with height < 2 are rejected because removal leaves 0 rows."""
+        img = np.zeros((1, 5, 3), dtype=np.uint8)
+        seam = np.zeros(5, dtype=np.int64)
+
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, seam)
+
+    def test_remove_horizontal_seam_rejects_wrong_length(self) -> None:
+        """Seams whose length differs from image width raise ValueError."""
+        img = np.zeros((5, 6, 3), dtype=np.uint8)
+
+        # Length 5 != 6
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, np.zeros(5, dtype=np.int64))
+
+        # Length 7 != 6
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, np.zeros(7, dtype=np.int64))
+
+    def test_remove_horizontal_seam_rejects_out_of_bounds(self) -> None:
+        """Negative row indices or indices >= height raise ValueError."""
+        img = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        # Negative index
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, np.array([0, -1, 0, 0], dtype=np.int64))
+
+        # Index == height
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, np.array([0, 4, 0, 0], dtype=np.int64))
+
+        # Index > height
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, np.array([0, 10, 0, 0], dtype=np.int64))
+
+    def test_remove_horizontal_seam_rejects_disconnected(self) -> None:
+        """Adjacent column difference > 1 in row coordinates raises ValueError."""
+        img = np.zeros((5, 4, 3), dtype=np.uint8)
+        disconnected = np.array([1, 3, 3, 2], dtype=np.int64)  # jump from 1 to 3
+
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, disconnected)
+
+    def test_remove_horizontal_seam_rejects_non_integer_and_bool(self) -> None:
+        """Float and boolean seam indices are rejected."""
+        img = np.zeros((4, 3, 3), dtype=np.uint8)
+
+        # Float indices
+        float_seam = np.array([1.0, 2.0, 1.0], dtype=np.float64)
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, float_seam)
+
+        # Boolean indices
+        bool_seam = np.array([True, False, True])
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, bool_seam)
+
+    def test_remove_horizontal_seam_rejects_invalid_images(self) -> None:
+        """Rejects non-arrays, 2D images, 4 channels, empty images, and non-uint8."""
+        valid_seam = np.array([0, 0, 0, 0], dtype=np.int64)
+
+        # Non-array
+        with self.assertRaises(TypeError):
+            remove_horizontal_seam([[[1, 2, 3]]], valid_seam)  # type: ignore
+
+        # 2D grayscale
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(np.zeros((4, 4), dtype=np.uint8), valid_seam)
+
+        # 4-channel RGBA
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(np.zeros((4, 4, 4), dtype=np.uint8), valid_seam)
+
+        # Empty image
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(np.zeros((0, 4, 3), dtype=np.uint8), valid_seam)
+
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(np.zeros((4, 0, 3), dtype=np.uint8), np.array([], dtype=np.int64))
+
+        # Non-uint8 image
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(np.zeros((4, 4, 3), dtype=np.float64), valid_seam)
+
+    def test_remove_horizontal_seam_immutability(self) -> None:
+        """Original image array is completely unmodified on success or failure."""
+        rng = np.random.default_rng(seed=321)
+        img = rng.integers(0, 256, (6, 5, 3), dtype=np.uint8)
+        img_copy = img.copy()
+        seam = np.array([2, 3, 3, 2, 1], dtype=np.int64)
+
+        # Success case
+        _ = remove_horizontal_seam(img, seam)
+        np.testing.assert_array_equal(img, img_copy)
+
+        # Failure case (invalid seam)
+        invalid_seam = np.array([0, 4, 0, 0, 0], dtype=np.int64)
+        with self.assertRaises(ValueError):
+            remove_horizontal_seam(img, invalid_seam)
+        np.testing.assert_array_equal(img, img_copy)
+
 
 
 if __name__ == "__main__":
