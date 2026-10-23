@@ -1,7 +1,12 @@
 """Image Seam Carving Optimizer - Algorithm Package."""
 
 from algorithm.energy import compute_energy
-from algorithm.heatmap import create_heatmap, save_heatmap
+from algorithm.heatmap import (
+    create_heatmap,
+    draw_seam_overlay,
+    save_heatmap,
+    save_seam_overlay,
+)
 from algorithm.image_io import get_image_metadata, load_image, save_image
 from algorithm.pipeline import resize_height, resize_width
 from algorithm.seam_finder import (
@@ -18,6 +23,8 @@ __all__ = [
     "compute_energy",
     "create_heatmap",
     "save_heatmap",
+    "draw_seam_overlay",
+    "save_seam_overlay",
     "find_vertical_seam",
     "find_horizontal_seam",
     "get_seam_energy",

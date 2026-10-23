@@ -8,7 +8,7 @@ thermal color palette without requiring matplotlib or other external packages.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Union
+from typing import Sequence, Tuple, Union
 
 import numpy as np
 
@@ -137,6 +137,112 @@ def save_heatmap(
     """
     heatmap_array = create_heatmap(energy_map, colormap=colormap)
     return save_image(heatmap_array, output_path)
+
+
+def draw_seam_overlay(
+    image: np.ndarray,
+    seam: np.ndarray,
+    direction: str = "vertical",
+    color: Union[Tuple[int, int, int], Sequence[int]] = (255, 0, 0),
+) -> np.ndarray:
+    """Draw a highlighted seam path onto an RGB image.
+
+    Args:
+        image: RGB NumPy array of shape (height, width, 3) and dtype uint8.
+        seam: 1D NumPy array with integer indices:
+              - If direction is 'vertical': array of length height with column indices.
+              - If direction is 'horizontal': array of length width with row indices.
+        direction: 'vertical' or 'horizontal' (case-insensitive).
+        color: RGB tuple/sequence of 3 integers in [0, 255] (default bright red: (255, 0, 0)).
+
+    Returns:
+        np.ndarray: A new RGB NumPy array of shape (height, width, 3) and dtype uint8
+                    with the seam highlighted. The input image is not modified.
+
+    Raises:
+        TypeError: If image or seam is not a numpy.ndarray.
+        ValueError: If image dimensions/channels, seam dimensions/bounds, or direction are invalid.
+    """
+    if not isinstance(image, np.ndarray):
+        raise TypeError(f"Expected image to be a numpy.ndarray, got {type(image).__name__}")
+
+    if image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError(
+            f"Expected RGB image array of shape (height, width, 3), got shape {image.shape}"
+        )
+
+    height, width, _ = image.shape
+    if height == 0 or width == 0:
+        raise ValueError(f"Image dimensions must be non-zero, got shape {image.shape}")
+
+    if not isinstance(seam, np.ndarray):
+        raise TypeError(f"Expected seam to be a numpy.ndarray, got {type(seam).__name__}")
+
+    if seam.ndim != 1:
+        raise ValueError(f"Expected 1D seam array, got ndim={seam.ndim}")
+
+    if seam.dtype == bool or not np.issubdtype(seam.dtype, np.integer):
+        raise ValueError(f"Seam must contain integer indices, got dtype {seam.dtype}")
+
+    dir_lower = direction.lower()
+    if dir_lower not in {"vertical", "horizontal"}:
+        raise ValueError(
+            f"Unsupported direction '{direction}'. Expected 'vertical' or 'horizontal'."
+        )
+
+    # Validate color
+    if len(color) != 3 or any(not (0 <= int(c) <= 255) for c in color):
+        raise ValueError(f"Color must be a sequence of 3 RGB values in [0, 255], got {color}")
+    rgb_color = np.array(color, dtype=np.uint8)
+
+    overlay = image.copy()
+
+    if dir_lower == "vertical":
+        if len(seam) != height:
+            raise ValueError(
+                f"Vertical seam length ({len(seam)}) does not match image height ({height})"
+            )
+        if np.any(seam < 0) or np.any(seam >= width):
+            raise ValueError(
+                f"Vertical seam column indices out of bounds [0, {width - 1}]"
+            )
+        overlay[np.arange(height), seam, :] = rgb_color
+
+    else:  # horizontal
+        if len(seam) != width:
+            raise ValueError(
+                f"Horizontal seam length ({len(seam)}) does not match image width ({width})"
+            )
+        if np.any(seam < 0) or np.any(seam >= height):
+            raise ValueError(
+                f"Horizontal seam row indices out of bounds [0, {height - 1}]"
+            )
+        overlay[seam, np.arange(width), :] = rgb_color
+
+    return overlay
+
+
+def save_seam_overlay(
+    image: np.ndarray,
+    seam: np.ndarray,
+    output_path: Union[str, Path],
+    direction: str = "vertical",
+    color: Union[Tuple[int, int, int], Sequence[int]] = (255, 0, 0),
+) -> Path:
+    """Generate and save a highlighted seam overlay image to disk.
+
+    Args:
+        image: RGB NumPy array of shape (height, width, 3).
+        seam: 1D NumPy array with integer coordinates.
+        output_path: Path where the image will be saved.
+        direction: 'vertical' or 'horizontal'.
+        color: RGB tuple/sequence (default bright red (255, 0, 0)).
+
+    Returns:
+        Path: Absolute path to the saved image file.
+    """
+    overlay = draw_seam_overlay(image, seam, direction=direction, color=color)
+    return save_image(overlay, output_path)
 
 
 if __name__ == "__main__":
