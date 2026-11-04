@@ -34,6 +34,9 @@ import numpy as np
 from algorithm.energy import compute_energy
 from algorithm.heatmap import save_heatmap, save_seam_overlay
 from algorithm.image_io import (
+    MAX_IMAGE_DIMENSION,
+    MAX_IMAGE_PIXELS,
+    ImageDimensionError,
     ImageIOError,
     ImageNotFoundError,
     InvalidImageFormatError,
@@ -171,6 +174,13 @@ def validate_dimensions(
         raise ValueError(f"target_width must be positive, got {t_w}")
     if t_h <= 0:
         raise ValueError(f"target_height must be positive, got {t_h}")
+
+    if orig_width > MAX_IMAGE_DIMENSION or orig_height > MAX_IMAGE_DIMENSION or (orig_width * orig_height) > MAX_IMAGE_PIXELS:
+        raise ValueError(
+            f"Image dimensions ({orig_width}x{orig_height} = {orig_width * orig_height:,} pixels) "
+            f"exceed maximum supported limits (max dimension: {MAX_IMAGE_DIMENSION:,}px, "
+            f"max pixels: {MAX_IMAGE_PIXELS:,}). Processing images of this size requires excessive memory."
+        )
 
     if t_w > orig_width:
         raise ValueError(

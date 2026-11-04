@@ -379,6 +379,12 @@ class TestPipelineRunner(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_dimensions(10, 10, target_width=10, target_height=-5)
 
+    def test_dimension_validation_oversized_image(self) -> None:
+        """Original dimensions exceeding safe memory limits raise ValueError."""
+        with self.assertRaises(ValueError) as ctx:
+            validate_dimensions(12000, 5000, target_width=11000, target_height=4900)
+        self.assertIn("exceed maximum supported limits", str(ctx.exception))
+
     def test_enlargement_rejected(self) -> None:
         """Target dimension > original dimension raises ValueError."""
         with self.assertRaises(ValueError) as ctx:

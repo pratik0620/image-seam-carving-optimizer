@@ -78,30 +78,34 @@ def compute_energy(image: np.ndarray) -> np.ndarray:
     if not np.all(np.isfinite(image)):
         raise ValueError("Image array contains NaN or infinite values")
 
-    # Convert to float64 to prevent underflow/overflow during subtraction and squaring
-    img_float = image.astype(np.float64, copy=False)
-
     # Edge cases: 1x1, 1xW, or Hx1
     if height == 1 and width == 1:
         return np.zeros((1, 1), dtype=np.float64)
 
     # Replicate border padding: pads 1 pixel on top, bottom, left, right
-    # Shape becomes (height + 2, width + 2, 3)
-    padded = np.pad(img_float, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    # Directly allocate padded float64 buffer and copy image data to avoid
+    # allocating an intermediate (H, W, 3) float64 array.
+    padded = np.empty((height + 2, width + 2, 3), dtype=np.float64)
+    padded[1:-1, 1:-1, :] = image
+    padded[0, 1:-1, :] = image[0, :, :]
+    padded[-1, 1:-1, :] = image[-1, :, :]
+    padded[:, 0, :] = padded[:, 1, :]
+    padded[:, -1, :] = padded[:, -2, :]
 
     # Central differences along x (horizontal) and y (vertical)
     # dx is diff between right neighbor and left neighbor
     # dy is diff between bottom neighbor and top neighbor
     dx = padded[1:-1, 2:, :] - padded[1:-1, :-2, :]
+    # Sum of squared channel differences via einsum avoids allocating
+    # anonymous 3D float64 intermediate arrays for dx ** 2
+    energy = np.einsum("ijk,ijk->ij", dx, dx)
+    del dx
+
     dy = padded[2:, 1:-1, :] - padded[:-2, 1:-1, :]
+    energy += np.einsum("ijk,ijk->ij", dy, dy)
+    del dy, padded
 
-    # Sum of squared channel differences
-    # delta_x_sq shape: (height, width)
-    # delta_y_sq shape: (height, width)
-    delta_x_sq = np.sum(dx ** 2, axis=2)
-    delta_y_sq = np.sum(dy ** 2, axis=2)
-
-    # L2 gradient energy: sqrt(delta_x^2 + delta_y^2)
-    energy = np.sqrt(delta_x_sq + delta_y_sq)
+    # In-place square root directly into the energy map buffer
+    np.sqrt(energy, out=energy)
 
     return energy

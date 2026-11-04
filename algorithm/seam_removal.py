@@ -97,15 +97,15 @@ def remove_vertical_seam(image: np.ndarray, seam: np.ndarray) -> np.ndarray:
             "Seam is disconnected: adjacent row indices must differ by at most 1"
         )
 
-    # --- Seam Removal via Boolean Masking ---
-    # Construct an (H, W) boolean mask where True indicates pixels to keep
-    # and False indicates pixels to remove.
-    mask = np.ones((height, width), dtype=bool)
-    mask[np.arange(height), seam] = False
-
-    # Advanced boolean indexing selects remaining pixels in row-major order;
-    # reshape produces a contiguous array of shape (height, width - 1, 3).
-    removed = image[mask].reshape((height, width - 1, 3))
+    # --- Seam Removal via Direct Preallocated Slicing ---
+    # Preallocate output buffer of shape (height, width - 1, 3).
+    # Slicing contiguous row segments (:c and c+1:) avoids allocating an
+    # intermediate (H, W) boolean mask and performs direct memory copies.
+    removed = np.empty((height, width - 1, 3), dtype=image.dtype)
+    for y in range(height):
+        c = seam[y]
+        removed[y, :c] = image[y, :c]
+        removed[y, c:] = image[y, c + 1:]
 
     return removed
 
@@ -197,19 +197,15 @@ def remove_horizontal_seam(image: np.ndarray, seam: np.ndarray) -> np.ndarray:
             "Seam is disconnected: adjacent column indices must differ by at most 1"
         )
 
-    # --- Horizontal Seam Removal via Spatial Transpose ---
-    # Transpose spatial axes: (H, W, 3) -> (W, H, 3).
-    # In this transposed view, column x of the original image corresponds to row x,
-    # and the horizontal seam (one row coordinate per column) corresponds exactly
-    # to a vertical seam (one column coordinate per row).
-    transposed = image.transpose(1, 0, 2)
-    mask = np.ones((width, height), dtype=bool)
-    mask[np.arange(width), seam] = False
+    # --- Horizontal Seam Removal via Direct Column Slicing ---
+    # Preallocate output buffer of shape (height - 1, width, 3).
+    # Column slicing directly populates the output buffer, avoiding
+    # two full spatial transpositions, a boolean mask, and duplicate copies.
+    removed = np.empty((height - 1, width, 3), dtype=image.dtype)
+    for x in range(width):
+        r = seam[x]
+        removed[:r, x, :] = image[:r, x, :]
+        removed[r:, x, :] = image[r + 1:, x, :]
 
-    # Extract remaining pixels in row-major order of transposed (column-major of original)
-    # and reshape to (W, H - 1, 3).
-    removed_transposed = transposed[mask].reshape((width, height - 1, 3))
-
-    # Transpose back: (W, H - 1, 3) -> (H - 1, W, 3) and ensure C-contiguous layout.
-    return np.ascontiguousarray(removed_transposed.transpose(1, 0, 2))
+    return removed
 

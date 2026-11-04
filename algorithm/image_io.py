@@ -17,6 +17,10 @@ from PIL import Image, UnidentifiedImageError
 SUPPORTED_FORMATS = {"PNG", "JPEG"}
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 
+# Maximum supported dimensions to prevent memory exhaustion and crashes
+MAX_IMAGE_PIXELS = 50_000_000      # 50 Megapixels
+MAX_IMAGE_DIMENSION = 10_000       # 10,000 pixels on either axis
+
 
 class ImageIOError(Exception):
     """Base exception for Image I/O operations."""
@@ -35,6 +39,11 @@ class InvalidImageFormatError(ImageIOError, ValueError):
 
 class CorruptedImageError(ImageIOError, ValueError):
     """Raised when the image file is corrupted or cannot be decoded."""
+    pass
+
+
+class ImageDimensionError(ImageIOError, ValueError):
+    """Raised when an image exceeds maximum safe dimension or pixel limits."""
     pass
 
 
@@ -73,6 +82,16 @@ def load_image(file_path: Union[str, Path]) -> np.ndarray:
             if img.format is None or img.format.upper() not in SUPPORTED_FORMATS:
                 raise InvalidImageFormatError(
                     f"Unsupported image format '{img.format}'. Supported formats: {', '.join(sorted(SUPPORTED_FORMATS))}"
+                )
+
+            # Validate dimensions and pixel count against memory safety limits
+            w, h = img.size
+            total_px = w * h
+            if w > MAX_IMAGE_DIMENSION or h > MAX_IMAGE_DIMENSION or total_px > MAX_IMAGE_PIXELS:
+                raise ImageDimensionError(
+                    f"Image dimensions ({w}x{h} = {total_px:,} pixels) exceed maximum supported "
+                    f"limits (max dimension: {MAX_IMAGE_DIMENSION:,}px, max pixels: {MAX_IMAGE_PIXELS:,}). "
+                    "Processing images of this size requires excessive memory."
                 )
 
             # Ensure image data can be fully decoded (detects truncated / corrupted files)

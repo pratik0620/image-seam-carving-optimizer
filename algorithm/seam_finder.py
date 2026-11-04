@@ -118,46 +118,34 @@ def find_vertical_seam(energy_map: np.ndarray) -> np.ndarray:
     cum_energy = np.empty((height, width), dtype=np.float64)
     cum_energy[0, :] = energy_float[0, :]
 
-    # P[y, x] stores predecessor column index in row y - 1
-    predecessors = np.empty((height, width), dtype=np.int64)
+    # P[y, x] stores predecessor choice relative to column x:
+    # 0 for left (x - 1), 1 for center (x), 2 for right (x + 1).
+    # Using int8 saves 87.5% memory compared to int64 for large images.
+    predecessors = np.empty((height, width), dtype=np.int8)
 
-    # Pre-allocate candidate buffers for vectorization
+    # Pre-allocate candidate matrix of shape (3, width) once outside the loop
+    # to eliminate per-row array allocation and stacking overhead.
     # Candidates for column x are:
     #   0: left   (x - 1, defined for x in [1, W - 1])
     #   1: center (x,     defined for x in [0, W - 1])
     #   2: right  (x + 1, defined for x in [0, W - 2])
-    # Columns out of bounds are marked with +infinity so they can never be chosen.
-    left_buf = np.empty(width, dtype=np.float64)
-    right_buf = np.empty(width, dtype=np.float64)
-    col_indices = np.arange(width, dtype=np.int64)
-    offsets = np.array([-1, 0, 1], dtype=np.int64)
+    candidates = np.empty((3, width), dtype=np.float64)
+    candidates[0, 0] = np.inf
+    candidates[2, -1] = np.inf
 
     # Dynamic Programming: forward pass to compute M and P
     for y in range(1, height):
         prev_row = cum_energy[y - 1, :]
 
-        # Candidate 0: left predecessor (x - 1)
-        left_buf[0] = np.inf
-        left_buf[1:] = prev_row[:-1]
+        candidates[0, 1:] = prev_row[:-1]
+        candidates[1, :] = prev_row
+        candidates[2, :-1] = prev_row[1:]
 
-        # Candidate 1: center predecessor (x)
-        center_buf = prev_row
-
-        # Candidate 2: right predecessor (x + 1)
-        right_buf[:-1] = prev_row[1:]
-        right_buf[-1] = np.inf
-
-        # Stack candidates: shape (3, width)
-        # Order [left, center, right] ensures np.argmin breaks ties deterministically
-        # to the leftmost column (lowest column index).
-        candidates = np.stack([left_buf, center_buf, right_buf], axis=0)
-
-        # Minimum cumulative predecessor cost
-        cum_energy[y, :] = energy_float[y, :] + np.min(candidates, axis=0)
-
-        # Record predecessor column indices
-        choice = np.argmin(candidates, axis=0)  # values in {0, 1, 2}
-        predecessors[y, :] = col_indices + offsets[choice]
+        # argmin along axis 0 deterministically selects the leftmost predecessor
+        # (0: left > 1: center > 2: right) on cost ties.
+        choice = candidates.argmin(axis=0)
+        cum_energy[y, :] = energy_float[y, :] + candidates.min(axis=0)
+        predecessors[y, :] = choice
 
     # Backtracking: reconstruct seam from bottom to top
     seam = np.empty(height, dtype=np.int64)
@@ -165,9 +153,10 @@ def find_vertical_seam(energy_map: np.ndarray) -> np.ndarray:
     # Step 1: find minimal cost in the bottom row (leftmost index on tie)
     seam[height - 1] = int(np.argmin(cum_energy[height - 1, :]))
 
-    # Step 2: trace optimal path upward using predecessor table
+    # Step 2: trace optimal path upward using predecessor choices
+    # Since choice is in {0, 1, 2}, the step offset is choice - 1 in {-1, 0, 1}
     for y in range(height - 1, 0, -1):
-        seam[y - 1] = predecessors[y, seam[y]]
+        seam[y - 1] = seam[y] + int(predecessors[y, seam[y]]) - 1
 
     return seam
 
@@ -232,6 +221,7 @@ def find_horizontal_seam(energy_map: np.ndarray) -> np.ndarray:
         )
 
     # find_vertical_seam validates non-zero dimensions, non-negativity, finiteness, dtype, etc.
-    # on the transposed energy map of shape (W, H).
-    return find_vertical_seam(energy_map.T)
+    # on the transposed energy map of shape (W, H). Passing a C-contiguous array
+    # optimizes cache locality for row-wise DP access.
+    return find_vertical_seam(np.ascontiguousarray(energy_map.T))
 

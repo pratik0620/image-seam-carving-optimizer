@@ -22,8 +22,11 @@ from PIL import Image
 
 from algorithm.image_io import (
     CorruptedImageError,
+    ImageDimensionError,
     ImageNotFoundError,
     InvalidImageFormatError,
+    MAX_IMAGE_DIMENSION,
+    MAX_IMAGE_PIXELS,
     get_image_metadata,
     load_image,
     save_image,
@@ -207,6 +210,25 @@ class TestImageIO(unittest.TestCase):
         self.assertEqual(meta["height"], 20)
         self.assertEqual(meta["channels"], 3)
         self.assertEqual(meta["dtype"], "uint8")
+
+    # --- Safety Limits on Oversized Images ---
+
+    def test_oversized_image_raises_dimension_error(self) -> None:
+        """Loading an image exceeding maximum dimension limits raises ImageDimensionError."""
+        from unittest.mock import patch
+        img_path = self._create_synthetic_image(10, 10, format="PNG")
+
+        # Mock Pillow image size to simulate an oversized image without allocating gigabytes of RAM
+        with patch("PIL.Image.open") as mock_open:
+            mock_img = Image.new("RGB", (1, 1))
+            mock_img.format = "PNG"
+            # Simulate a 12,000 x 5,000 image (exceeds MAX_IMAGE_DIMENSION = 10,000)
+            mock_img._size = (12000, 5000)
+            mock_open.return_value.__enter__.return_value = mock_img
+
+            with self.assertRaises(ImageDimensionError) as ctx:
+                load_image(img_path)
+            self.assertIn("exceed maximum supported limits", str(ctx.exception))
 
 
 if __name__ == "__main__":
