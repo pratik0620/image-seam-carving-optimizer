@@ -1,7 +1,7 @@
 /**
  * Component: VisualizationCard
  * Renders an individual analysis card with title, description, contained preview,
- * illustrative disclaimer badge, and click-to-expand lightbox trigger.
+ * algorithm output badge, and click-to-expand lightbox trigger.
  */
 
 export function createVisualizationCard({
@@ -22,7 +22,7 @@ export function createVisualizationCard({
         <h4 class="viz-title">${title}</h4>
         <p class="viz-desc">${description}</p>
       </div>
-      <span class="viz-tag" title="Illustrative visualization for algorithm analysis">Illustrative</span>
+      <span class="viz-tag" title="Algorithm output from seam carving optimizer">DP Output</span>
     </div>
 
     <div class="viz-image-container" tabindex="0" role="button" aria-label="Expand ${title}">
@@ -45,10 +45,13 @@ export function createVisualizationCard({
 
   const imgContainer = card.querySelector('.viz-image-container');
   const imgEl = card.querySelector('.viz-image');
+  const captionEl = card.querySelector('.viz-caption-text');
+  let currentCaption = caption || '';
+  let currentTitle = title;
 
   function triggerExpand() {
     if (typeof onExpand === 'function' && imgEl.src) {
-      onExpand(imgEl.src, title, `${description} — ${caption || ''}`);
+      onExpand(imgEl.src, currentTitle, `${description} — ${currentCaption || ''}`);
     }
   }
 
@@ -60,13 +63,21 @@ export function createVisualizationCard({
     }
   });
 
-  card.update = function (newImageUrl, newCaption) {
+  card.update = function (newImageUrl, newCaption, updatedTitle) {
     if (newImageUrl) {
       imgEl.src = newImageUrl;
     }
-    if (newCaption) {
-      card.querySelector('.viz-caption-text').textContent = newCaption;
+    if (newCaption !== undefined) {
+      currentCaption = newCaption;
+      captionEl.textContent = newCaption;
     }
+    if (updatedTitle) {
+      currentTitle = updatedTitle;
+    }
+  };
+
+  card.getImageSrc = function () {
+    return imgEl.src;
   };
 
   return card;

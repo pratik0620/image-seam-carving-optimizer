@@ -62,13 +62,12 @@ export function createImageInformation({ onDownload }) {
     </div>
 
     <div class="panel-footer">
-      <div class="mock-notice">
-        <svg class="notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <div class="mock-notice" style="background-color: var(--color-accent-light); border-color: var(--color-accent-teal);">
+        <svg class="notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--color-accent-teal);">
           <circle cx="12" cy="12" r="10"/>
-          <line x1="12" y1="16" x2="12" y2="12"/>
-          <line x1="12" y1="8" x2="12.01" y2="8"/>
+          <polyline points="12 6 12 12 14 14"/>
         </svg>
-        <span>Frontend Demonstration: Mock processing metrics and preview generated locally in-browser.</span>
+        <span style="color: var(--color-text-primary);">Algorithm Complete: Output and metrics computed by Python Seam Carver.</span>
       </div>
 
       <button type="button" class="btn btn-secondary btn-sm w-100" id="download-output-btn">

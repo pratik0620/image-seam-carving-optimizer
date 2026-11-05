@@ -86,6 +86,11 @@ export function createDimensionControls({ onProcessRequest }) {
 
       <!-- General form error banner -->
       <div class="error-banner" id="dimensions-general-error" style="display: none;" role="alert">
+        <svg class="error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 18px; height: 18px; flex-shrink: 0; margin-right: 0.5rem;">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
         <span class="error-text" id="dimensions-general-error-text"></span>
       </div>
 
@@ -102,7 +107,7 @@ export function createDimensionControls({ onProcessRequest }) {
         </button>
       </div>
 
-      <!-- Live progress status bar for mock execution -->
+      <!-- Live progress status bar for algorithm execution -->
       <div class="progress-container" id="process-progress-container" style="display: none;">
         <div class="progress-bar-track">
           <div class="progress-bar-fill" id="process-progress-fill" style="width: 0%;"></div>
@@ -201,11 +206,13 @@ export function createDimensionControls({ onProcessRequest }) {
   }
 
   widthInput.addEventListener('input', () => {
+    generalError.style.display = 'none';
     store.setTargetDimensions(Number(widthInput.value), Number(heightInput.value));
     validate();
   });
 
   heightInput.addEventListener('input', () => {
+    generalError.style.display = 'none';
     store.setTargetDimensions(Number(widthInput.value), Number(heightInput.value));
     validate();
   });
@@ -214,6 +221,7 @@ export function createDimensionControls({ onProcessRequest }) {
   presetPills.forEach((pill) => {
     pill.addEventListener('click', () => {
       if (!origWidth || !origHeight) return;
+      generalError.style.display = 'none';
       const wPct = parseFloat(pill.dataset.wPct);
       const hPct = parseFloat(pill.dataset.hPct);
 
@@ -230,6 +238,7 @@ export function createDimensionControls({ onProcessRequest }) {
   // Handle Form Submission
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    generalError.style.display = 'none';
     const validation = validate();
     if (!validation.isValid) return;
 
@@ -248,6 +257,7 @@ export function createDimensionControls({ onProcessRequest }) {
     }
 
     container.style.display = 'block';
+    generalError.style.display = 'none';
     origWidth = imageData.width;
     origHeight = imageData.height;
 
@@ -270,6 +280,16 @@ export function createDimensionControls({ onProcessRequest }) {
     }
 
     validate();
+  };
+
+  container.showError = function (errorMsg) {
+    if (errorMsg) {
+      generalErrorText.textContent = errorMsg;
+      generalError.style.display = 'flex';
+    } else {
+      generalError.style.display = 'none';
+      generalErrorText.textContent = '';
+    }
   };
 
   container.setProcessingState = function (isProcessing, progress = 0, message = '') {

@@ -1,6 +1,9 @@
 /**
  * Application Entry Point & Controller
  * Coordinates component lifecycle, state subscriptions, and user interaction flows.
+ * Connects frontend directly to Express backend APIs:
+ * - POST /api/upload
+ * - POST /api/resize
  */
 
 import { store } from './state.js';
@@ -11,7 +14,7 @@ import { createDimensionControls } from './components/DimensionControls.js';
 import { createProcessingAnalysis } from './components/ProcessingAnalysis.js';
 import { createResizedResult } from './components/ResizedResult.js';
 import { createImagePreviewModal } from './components/ImagePreviewModal.js';
-import { executeMockSeamCarving } from './services/mockSeamCarving.js';
+import { apiService } from './services/api.js';
 
 class SeamCarvingApp {
   constructor() {
@@ -108,55 +111,90 @@ class SeamCarvingApp {
     }, 100);
   }
 
+  /**
+   * Generates or fetches a sample image and uploads it to the backend via POST /api/upload.
+   */
   async loadSampleImage() {
-    const samplePath = './assets/sample/input.png';
-    const response = await fetch(samplePath);
-    if (!response.ok) {
-      throw new Error(`Sample image not found at ${samplePath}`);
-    }
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
+    let sampleBlob = null;
 
-    const img = new Image();
-    return new Promise((resolve, reject) => {
-      img.onload = () => {
-        const sampleData = {
-          file: null,
-          name: 'sample_input.png',
-          size: blob.size,
-          url: objectUrl,
-          width: img.naturalWidth || img.width,
-          height: img.naturalHeight || img.height,
-          isSample: true,
-        };
-        store.setImage(sampleData);
-        this.handleImageSelected(sampleData);
-        resolve();
-      };
-      img.onerror = () => reject(new Error('Could not load sample image format.'));
-      img.src = objectUrl;
-    });
+    // First attempt to fetch the existing uploaded sample image from the server
+    try {
+      const resp = await fetch(`/uploads/input.png?t=${Date.now()}`);
+      if (resp.ok) {
+        sampleBlob = await resp.blob();
+      }
+    } catch {
+      // Fallback to generating a canvas gradient image below
+    }
+
+    // If not found on server, generate a 400x300 sample image in-memory
+    if (!sampleBlob) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 300;
+      const ctx = canvas.getContext('2d');
+
+      const gradient = ctx.createLinearGradient(0, 0, 400, 300);
+      gradient.addColorStop(0, '#0D9488');
+      gradient.addColorStop(0.5, '#F97316');
+      gradient.addColorStop(1, '#0284C7');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 400, 300);
+
+      // Add edge features for interesting seam carving
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(200, 150, 45, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#1E293B';
+      ctx.font = 'bold 20px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('DAA Seam Carving', 200, 155);
+
+      sampleBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    }
+
+    // Upload to real backend endpoint
+    const result = await apiService.uploadImage(sampleBlob, 'sample_image.png');
+    const imgInfo = result.image;
+
+    const sampleData = {
+      file: null,
+      name: imgInfo.originalName || 'sample_image.png',
+      size: imgInfo.sizeBytes || sampleBlob.size,
+      url: imgInfo.url,
+      width: imgInfo.width,
+      height: imgInfo.height,
+      format: imgInfo.format,
+      storagePath: imgInfo.storagePath,
+      isSample: true,
+    };
+
+    store.setImage(sampleData);
+    this.handleImageSelected(sampleData);
   }
 
+  /**
+   * Primary processing handler: Calls POST /api/resize on backend and renders actual outputs.
+   */
   async handleProcessRequest(targetWidth, targetHeight) {
     const state = store.getState();
-    if (!state.image) return;
+    if (!state.image) {
+      this.dimensionControls.showError('Please upload an image before resizing.');
+      return;
+    }
 
-    store.setProcessing(true, 10, 'Initializing seam carving analysis...');
+    // Clear any previous error and reset prior results
+    this.dimensionControls.showError(null);
+    store.clearErrors();
+    store.setResults(null);
+
+    // Set processing loading indicator
+    store.setProcessing(true, 40, 'Executing dynamic programming seam carving on server...');
 
     try {
-      const results = await executeMockSeamCarving({
-        imageSrc: state.image.url,
-        origWidth: state.image.width,
-        origHeight: state.image.height,
-        targetWidth,
-        targetHeight,
-        origFileSize: state.image.size,
-        isSampleImage: state.image.isSample,
-        onProgress: (pct, msg) => {
-          store.setProcessing(true, pct, msg);
-        },
-      });
+      const results = await apiService.resizeImage(targetWidth, targetHeight, state.image);
 
       store.setResults(results);
 
@@ -168,9 +206,12 @@ class SeamCarvingApp {
         }
       }, 150);
     } catch (error) {
-      console.error('Error during mock processing:', error);
+      console.error('Error during seam carving execution:', error);
       store.setProcessing(false, 0, '');
-      store.setErrors({ general: 'An error occurred during image processing: ' + error.message });
+
+      const errorMsg = error.message || 'An error occurred during image processing.';
+      this.dimensionControls.showError(errorMsg);
+      store.setErrors({ general: errorMsg });
     }
   }
 

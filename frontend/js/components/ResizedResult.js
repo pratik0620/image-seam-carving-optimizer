@@ -3,7 +3,7 @@
  * Section 6: Resized Result
  * Two-column layout:
  * - Left column (~65-70% width): Resized Image Preview with caption
- * - Right column (~30-35% width): Image Information Panel with processing statistics
+ * - Right column (~30-35% width): Image Information Panel with actual algorithm statistics
  */
 
 import { createImageInformation } from './ImageInformation.js';
@@ -34,7 +34,7 @@ export function createResizedResult({ onPreviewClick, onDownloadImage }) {
             <span class="preview-role-tag">Output Canvas</span>
             <span class="dimensions-chip" id="result-dimensions-chip">—</span>
           </div>
-          <span class="mock-tag" title="Locally scaled simulation preview">Mock Output</span>
+          <span class="preview-role-tag" style="background: var(--color-accent-light); color: var(--color-accent-teal); border: 1px solid var(--color-accent-teal);" title="Actual content-aware seam carved output">Algorithm Output</span>
         </div>
 
         <div class="result-image-stage" id="result-image-stage" tabindex="0" role="button" aria-label="Expand resized image">
@@ -53,8 +53,8 @@ export function createResizedResult({ onPreviewClick, onDownloadImage }) {
         </div>
 
         <div class="result-caption-wrap">
-          <p class="result-caption-text">Final resized image</p>
-          <span class="result-caption-subtext">Aspect ratio adapted through dynamic programming seam reduction</span>
+          <p class="result-caption-text">Final content-aware resized image</p>
+          <span class="result-caption-subtext">Dimensions adapted through dynamic programming seam reduction</span>
         </div>
       </div>
 
