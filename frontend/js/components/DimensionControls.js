@@ -1,0 +1,310 @@
+/**
+ * Component: DimensionControls
+ * Provides inputs for Target Width and Target Height, validation rules,
+ * quick reduction presets, and the primary "Process Image" trigger button.
+ */
+
+import { validateTargetDimensions } from '../utils/validators.js';
+import { store } from '../state.js';
+
+export function createDimensionControls({ onProcessRequest }) {
+  const container = document.createElement('section');
+  container.className = 'dimensions-section card';
+  container.id = 'dimensions-control-section';
+
+  container.innerHTML = `
+    <div class="section-header-row">
+      <div class="section-title-wrap">
+        <h3 class="section-title">Target Dimensions</h3>
+        <span class="section-subtitle">Specify dimensions for content-aware shrinking (Dynamic Programming seam removal)</span>
+      </div>
+      <div class="constraint-badge">
+        <span class="badge-icon">ℹ</span> Shrinking only supported
+      </div>
+    </div>
+
+    <form id="dimensions-form" class="dimensions-form" novalidate>
+      <div class="dimension-inputs-grid">
+        <!-- Target Width -->
+        <div class="input-group" id="width-input-group">
+          <label for="target-width-input" class="input-label">
+            Target Width (px)
+            <span class="max-hint" id="max-width-hint">Max: —</span>
+          </label>
+          <div class="input-field-wrap">
+            <input 
+              type="number" 
+              id="target-width-input" 
+              class="form-control" 
+              min="1" 
+              step="1" 
+              placeholder="e.g. 640" 
+              required 
+            />
+            <span class="input-suffix">px</span>
+          </div>
+          <div class="field-error-message" id="width-error" style="display: none;"></div>
+        </div>
+
+        <!-- Target Height -->
+        <div class="input-group" id="height-input-group">
+          <label for="target-height-input" class="input-label">
+            Target Height (px)
+            <span class="max-hint" id="max-height-hint">Max: —</span>
+          </label>
+          <div class="input-field-wrap">
+            <input 
+              type="number" 
+              id="target-height-input" 
+              class="form-control" 
+              min="1" 
+              step="1" 
+              placeholder="e.g. 480" 
+              required 
+            />
+            <span class="input-suffix">px</span>
+          </div>
+          <div class="field-error-message" id="height-error" style="display: none;"></div>
+        </div>
+      </div>
+
+      <!-- Quick presets -->
+      <div class="presets-row">
+        <span class="presets-label">Quick Presets:</span>
+        <button type="button" class="preset-pill" data-w-pct="0.9" data-h-pct="1.0">-10% Width</button>
+        <button type="button" class="preset-pill" data-w-pct="0.8" data-h-pct="1.0">-20% Width</button>
+        <button type="button" class="preset-pill" data-w-pct="1.0" data-h-pct="0.85">-15% Height</button>
+        <button type="button" class="preset-pill" data-w-pct="0.85" data-h-pct="0.85">-15% Both</button>
+        <button type="button" class="preset-pill" data-w-pct="0.75" data-h-pct="0.75">-25% Both</button>
+      </div>
+
+      <!-- Reduction projection note -->
+      <div class="projection-note" id="projection-note">
+        <span class="projection-icon">⇄</span>
+        <span id="projection-text">Configure target width and height to carve seams.</span>
+      </div>
+
+      <!-- General form error banner -->
+      <div class="error-banner" id="dimensions-general-error" style="display: none;" role="alert">
+        <span class="error-text" id="dimensions-general-error-text"></span>
+      </div>
+
+      <!-- Process Image Button & Progress Container -->
+      <div class="process-action-wrap">
+        <button type="submit" class="btn btn-primary btn-lg btn-process" id="process-image-btn">
+          <svg class="btn-icon process-idle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="23 4 23 10 17 10"/>
+            <polyline points="1 20 1 14 7 14"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+          <span class="spinner-inline" id="process-spinner" style="display: none;"></span>
+          <span id="process-btn-text">Process Image</span>
+        </button>
+      </div>
+
+      <!-- Live progress status bar for mock execution -->
+      <div class="progress-container" id="process-progress-container" style="display: none;">
+        <div class="progress-bar-track">
+          <div class="progress-bar-fill" id="process-progress-fill" style="width: 0%;"></div>
+        </div>
+        <div class="progress-status-row">
+          <span class="progress-status-text" id="process-status-text">Initializing seam carving pipeline...</span>
+          <span class="progress-percent-text" id="process-percent-text">0%</span>
+        </div>
+      </div>
+    </form>
+  `;
+
+  const form = container.querySelector('#dimensions-form');
+  const widthInput = container.querySelector('#target-width-input');
+  const heightInput = container.querySelector('#target-height-input');
+  const maxWidthHint = container.querySelector('#max-width-hint');
+  const maxHeightHint = container.querySelector('#max-height-hint');
+  const widthError = container.querySelector('#width-error');
+  const heightError = container.querySelector('#height-error');
+  const generalError = container.querySelector('#dimensions-general-error');
+  const generalErrorText = container.querySelector('#dimensions-general-error-text');
+  const projectionText = container.querySelector('#projection-text');
+  const processBtn = container.querySelector('#process-image-btn');
+  const processBtnText = container.querySelector('#process-btn-text');
+  const processSpinner = container.querySelector('#process-spinner');
+  const idleIcon = container.querySelector('.process-idle-icon');
+  const progressContainer = container.querySelector('#process-progress-container');
+  const progressFill = container.querySelector('#process-progress-fill');
+  const statusText = container.querySelector('#process-status-text');
+  const percentText = container.querySelector('#process-percent-text');
+  const presetPills = container.querySelectorAll('.preset-pill');
+
+  let origWidth = 0;
+  let origHeight = 0;
+
+  function updateProjection() {
+    const tw = parseInt(widthInput.value, 10);
+    const th = parseInt(heightInput.value, 10);
+
+    if (origWidth && origHeight && tw && th && tw > 0 && th > 0 && tw <= origWidth && th <= origHeight) {
+      const vSeams = origWidth - tw;
+      const hSeams = origHeight - th;
+      const origPixels = origWidth * origHeight;
+      const targetPixels = tw * th;
+      const pixelDiff = origPixels - targetPixels;
+      const pct = ((pixelDiff / origPixels) * 100).toFixed(1);
+
+      projectionText.innerHTML = `
+        Target reduction: <strong>${vSeams}</strong> vertical seam${vSeams === 1 ? '' : 's'} (${((vSeams / origWidth) * 100).toFixed(1)}%), 
+        <strong>${hSeams}</strong> horizontal seam${hSeams === 1 ? '' : 's'} (${((hSeams / origHeight) * 100).toFixed(1)}%). 
+        Total pixels removed: <strong>${pct}%</strong>.
+      `;
+    } else {
+      projectionText.textContent = 'Configure target width and height to carve seams.';
+    }
+  }
+
+  function validate() {
+    const rawW = String(widthInput.value !== undefined && widthInput.value !== null ? widthInput.value : '').trim();
+    const rawH = String(heightInput.value !== undefined && heightInput.value !== null ? heightInput.value : '').trim();
+    const tw = rawW === '' ? NaN : Number(rawW);
+    const th = rawH === '' ? NaN : Number(rawH);
+
+    const validation = validateTargetDimensions(tw, th, origWidth, origHeight);
+
+    // Show/hide width error
+    if (validation.widthError) {
+      widthError.textContent = validation.widthError;
+      widthError.style.display = 'block';
+      widthInput.classList.add('is-invalid');
+    } else {
+      widthError.style.display = 'none';
+      widthInput.classList.remove('is-invalid');
+    }
+
+    // Show/hide height error
+    if (validation.heightError) {
+      heightError.textContent = validation.heightError;
+      heightError.style.display = 'block';
+      heightInput.classList.add('is-invalid');
+    } else {
+      heightError.style.display = 'none';
+      heightInput.classList.remove('is-invalid');
+    }
+
+    // Show/hide general error
+    if (validation.generalError) {
+      generalErrorText.textContent = validation.generalError;
+      generalError.style.display = 'flex';
+    } else {
+      generalError.style.display = 'none';
+    }
+
+    updateProjection();
+    return validation;
+  }
+
+  widthInput.addEventListener('input', () => {
+    store.setTargetDimensions(Number(widthInput.value), Number(heightInput.value));
+    validate();
+  });
+
+  heightInput.addEventListener('input', () => {
+    store.setTargetDimensions(Number(widthInput.value), Number(heightInput.value));
+    validate();
+  });
+
+  // Handle Preset Clicks
+  presetPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      if (!origWidth || !origHeight) return;
+      const wPct = parseFloat(pill.dataset.wPct);
+      const hPct = parseFloat(pill.dataset.hPct);
+
+      const newW = Math.max(1, Math.round(origWidth * wPct));
+      const newH = Math.max(1, Math.round(origHeight * hPct));
+
+      widthInput.value = newW;
+      heightInput.value = newH;
+      store.setTargetDimensions(newW, newH);
+      validate();
+    });
+  });
+
+  // Handle Form Submission
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const validation = validate();
+    if (!validation.isValid) return;
+
+    const tw = parseInt(widthInput.value, 10);
+    const th = parseInt(heightInput.value, 10);
+
+    if (typeof onProcessRequest === 'function') {
+      onProcessRequest(tw, th);
+    }
+  });
+
+  container.update = function (imageData, targetDims) {
+    if (!imageData) {
+      container.style.display = 'none';
+      return;
+    }
+
+    container.style.display = 'block';
+    origWidth = imageData.width;
+    origHeight = imageData.height;
+
+    maxWidthHint.textContent = `Max: ${origWidth} px`;
+    maxHeightHint.textContent = `Max: ${origHeight} px`;
+
+    widthInput.max = origWidth;
+    heightInput.max = origHeight;
+
+    if (targetDims && targetDims.width && targetDims.height) {
+      widthInput.value = targetDims.width;
+      heightInput.value = targetDims.height;
+    } else {
+      // Default to 85%
+      const defW = Math.max(1, Math.round(origWidth * 0.85));
+      const defH = Math.max(1, Math.round(origHeight * 0.85));
+      widthInput.value = defW;
+      heightInput.value = defH;
+      store.setTargetDimensions(defW, defH);
+    }
+
+    validate();
+  };
+
+  container.setProcessingState = function (isProcessing, progress = 0, message = '') {
+    if (isProcessing) {
+      processBtn.disabled = true;
+      widthInput.disabled = true;
+      heightInput.disabled = true;
+      presetPills.forEach((p) => (p.disabled = true));
+      processBtnText.textContent = 'Processing Image...';
+      processSpinner.style.display = 'inline-block';
+      idleIcon.style.display = 'none';
+      progressContainer.style.display = 'block';
+      progressFill.style.width = `${progress}%`;
+      percentText.textContent = `${progress}%`;
+      statusText.textContent = message || 'Processing seams...';
+    } else {
+      processBtn.disabled = false;
+      widthInput.disabled = false;
+      heightInput.disabled = false;
+      presetPills.forEach((p) => (p.disabled = false));
+      processBtnText.textContent = 'Process Image';
+      processSpinner.style.display = 'none';
+      idleIcon.style.display = 'inline-block';
+      if (progress >= 100) {
+        progressFill.style.width = '100%';
+        percentText.textContent = '100%';
+        statusText.textContent = 'Complete';
+        setTimeout(() => {
+          progressContainer.style.display = 'none';
+        }, 1200);
+      } else {
+        progressContainer.style.display = 'none';
+      }
+    }
+  };
+
+  return container;
+}
