@@ -233,7 +233,11 @@ export async function resizeImage(targetWidth, targetHeight, originalInfo = {}) 
         description: 'Selected lowest-energy dynamic programming paths.',
         verticalUrl: seamVerticalUrl,
         horizontalUrl: seamHorizontalUrl,
-        url: seamVerticalUrl, // default view
+        verticalSeamsRemoved: vSeams,
+        horizontalSeamsRemoved: hSeams,
+        hasVerticalSeams: vSeams > 0,
+        hasHorizontalSeams: hSeams > 0,
+        url: vSeams > 0 ? seamVerticalUrl : (hSeams > 0 ? seamHorizontalUrl : seamVerticalUrl),
         type: 'overlay',
         caption: 'Dynamic programming lowest-energy seam paths (red overlay)',
       },

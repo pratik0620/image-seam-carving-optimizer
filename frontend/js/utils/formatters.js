@@ -22,10 +22,11 @@ export function formatNumber(num) {
   return Number(num).toLocaleString();
 }
 
-export function formatPercent(fraction) {
-  if (fraction === null || fraction === undefined || isNaN(fraction)) return '0.0%';
-  const val = typeof fraction === 'number' && fraction <= 1 && fraction >= 0 ? fraction * 100 : fraction;
-  return `${Number(val).toFixed(1)}%`;
+export function formatPercent(value) {
+  if (value === null || value === undefined) return '0.0%';
+  const num = Number(value);
+  if (isNaN(num)) return '0.0%';
+  return `${num.toFixed(1)}%`;
 }
 
 export function formatDuration(seconds) {

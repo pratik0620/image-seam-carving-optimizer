@@ -312,10 +312,11 @@ def run_seam_carving(
 
     # 6. Content-aware resizing
     current_image = image
+    seams_w = orig_w - target_w
+    seams_h = orig_h - target_h
 
     # Width reduction
     if target_w < orig_w:
-        seams_w = orig_w - target_w
         log(f"\nResizing width: {orig_w} -> {target_w} (removing {seams_w} vertical seams)...")
         current_image = resize_width(current_image, target_w)
         log(f"Width resized to {current_image.shape[1]}px.")
@@ -324,7 +325,6 @@ def run_seam_carving(
 
     # Height reduction
     if target_h < orig_h:
-        seams_h = orig_h - target_h
         log(f"\nResizing height: {orig_h} -> {target_h} (removing {seams_h} horizontal seams)...")
         current_image = resize_height(current_image, target_h)
         log(f"Height resized to {current_image.shape[0]}px.")
@@ -372,14 +372,20 @@ def run_seam_carving(
     log(f"  - Heatmap (Before):   {heatmap_before_path}")
     log(f"  - Energy (After):     {energy_after_path}")
     log(f"  - Heatmap (After):    {heatmap_after_path}")
-    log(f"  - Seam (Vertical):    {seam_vertical_path}")
-    log(f"  - Seam (Horizontal):  {seam_horizontal_path}")
+    v_info = f"({seams_w} removed)" if seams_w > 0 else "(0 removed, none executed)"
+    h_info = f"({seams_h} removed)" if seams_h > 0 else "(0 removed, none executed)"
+    log(f"  - Seam (Vertical):    {seam_vertical_path} {v_info}")
+    log(f"  - Seam (Horizontal):  {seam_horizontal_path} {h_info}")
     log("=" * 55 + "\n")
 
     return {
         "original_dimensions": (orig_w, orig_h),
         "target_dimensions": (target_w, target_h),
         "output_dimensions": (out_w, out_h),
+        "vertical_seams_removed": seams_w,
+        "horizontal_seams_removed": seams_h,
+        "has_vertical_seams": seams_w > 0,
+        "has_horizontal_seams": seams_h > 0,
         "elapsed_time_seconds": elapsed_time,
         "resized_image_path": resized_output_path,
         "energy_before_path": energy_before_path,

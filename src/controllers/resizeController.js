@@ -170,9 +170,18 @@ async function resizeImage(req, res, next) {
 
     // 5. Read original dimensions using Sharp
     let originalMetadata;
+    let origWidth;
+    let origHeight;
     try {
       originalMetadata = await sharp(inputImagePath).metadata();
-      if (!originalMetadata.width || !originalMetadata.height) {
+      const isRotated =
+        originalMetadata.orientation &&
+        originalMetadata.orientation >= 5 &&
+        originalMetadata.orientation <= 8;
+      origWidth = isRotated ? originalMetadata.height : originalMetadata.width;
+      origHeight = isRotated ? originalMetadata.width : originalMetadata.height;
+
+      if (!origWidth || !origHeight) {
         return res.status(400).json({
           status: "error",
           message: "The uploaded image has invalid dimensions or could not be decoded.",
@@ -184,9 +193,6 @@ async function resizeImage(req, res, next) {
         message: `Failed to read uploaded image metadata: ${err.message}`,
       });
     }
-
-    const origWidth = originalMetadata.width;
-    const origHeight = originalMetadata.height;
 
     // 6. Check dimension bounds: enlargement is unsupported
     if (widthNum > origWidth || heightNum > origHeight) {
@@ -237,6 +243,10 @@ async function resizeImage(req, res, next) {
           width: outputMetadata.width || widthNum,
           height: outputMetadata.height || heightNum,
         },
+        verticalSeamsRemoved: Math.max(0, origWidth - widthNum),
+        horizontalSeamsRemoved: Math.max(0, origHeight - heightNum),
+        hasVerticalSeams: origWidth > widthNum,
+        hasHorizontalSeams: origHeight > heightNum,
         executionTimeMs: pythonResult.executionTimeMs,
         outputs: {
           resized: `/outputs/${OUTPUT_FILENAMES.resized}`,

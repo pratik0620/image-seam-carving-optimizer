@@ -583,6 +583,70 @@ class TestPipelineRunner(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("not found", stderr_capture.getvalue().lower())
 
+    # --- BUG-05 Regression: Seam Direction and Executed Seam Reporting ---
+
+    def test_seam_direction_information_width_only(self) -> None:
+        """Width-only resize accurately reports vertical seams removed and 0 horizontal seams."""
+        target_w = self.orig_width - 3
+        target_h = self.orig_height
+        result = run_seam_carving(
+            target_width=target_w,
+            target_height=target_h,
+            input_path=self.input_file,
+            output_dir=self.output_dir,
+            verbose=False,
+        )
+        self.assertEqual(result["vertical_seams_removed"], 3)
+        self.assertEqual(result["horizontal_seams_removed"], 0)
+        self.assertTrue(result["has_vertical_seams"])
+        self.assertFalse(result["has_horizontal_seams"])
+
+    def test_seam_direction_information_height_only(self) -> None:
+        """Height-only resize accurately reports horizontal seams removed and 0 vertical seams."""
+        target_w = self.orig_width
+        target_h = self.orig_height - 2
+        result = run_seam_carving(
+            target_width=target_w,
+            target_height=target_h,
+            input_path=self.input_file,
+            output_dir=self.output_dir,
+            verbose=False,
+        )
+        self.assertEqual(result["vertical_seams_removed"], 0)
+        self.assertEqual(result["horizontal_seams_removed"], 2)
+        self.assertFalse(result["has_vertical_seams"])
+        self.assertTrue(result["has_horizontal_seams"])
+
+    def test_seam_direction_information_both_dimensions(self) -> None:
+        """Resizing both dimensions accurately reports seams removed for both directions."""
+        target_w = self.orig_width - 2
+        target_h = self.orig_height - 3
+        result = run_seam_carving(
+            target_width=target_w,
+            target_height=target_h,
+            input_path=self.input_file,
+            output_dir=self.output_dir,
+            verbose=False,
+        )
+        self.assertEqual(result["vertical_seams_removed"], 2)
+        self.assertEqual(result["horizontal_seams_removed"], 3)
+        self.assertTrue(result["has_vertical_seams"])
+        self.assertTrue(result["has_horizontal_seams"])
+
+    def test_seam_direction_information_identity_no_reduction(self) -> None:
+        """No dimension reduction reports 0 seams removed and False for both directions."""
+        result = run_seam_carving(
+            target_width=self.orig_width,
+            target_height=self.orig_height,
+            input_path=self.input_file,
+            output_dir=self.output_dir,
+            verbose=False,
+        )
+        self.assertEqual(result["vertical_seams_removed"], 0)
+        self.assertEqual(result["horizontal_seams_removed"], 0)
+        self.assertFalse(result["has_vertical_seams"])
+        self.assertFalse(result["has_horizontal_seams"])
+
 
 if __name__ == "__main__":
     unittest.main()

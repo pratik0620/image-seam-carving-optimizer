@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Tuple, Union
 
 import numpy as np
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 # Supported formats for this project
 SUPPORTED_FORMATS = {"PNG", "JPEG"}
@@ -83,6 +83,16 @@ def load_image(file_path: Union[str, Path]) -> np.ndarray:
                 raise InvalidImageFormatError(
                     f"Unsupported image format '{img.format}'. Supported formats: {', '.join(sorted(SUPPORTED_FORMATS))}"
                 )
+
+            # Apply EXIF orientation before dimension validation and processing
+            try:
+                exif = img.getexif()
+                if exif and 0x0112 in exif and exif[0x0112] != 1:
+                    transposed = ImageOps.exif_transpose(img)
+                    if transposed is not None:
+                        img = transposed
+            except Exception:
+                pass
 
             # Validate dimensions and pixel count against memory safety limits
             w, h = img.size
@@ -167,10 +177,18 @@ def get_image_metadata(source: Union[str, Path, np.ndarray]) -> Dict[str, Any]:
 
     try:
         with Image.open(path) as img:
-            w, h = img.size
             fmt = img.format
             mode = img.mode
             file_size = path.stat().st_size
+            try:
+                exif = img.getexif()
+                if exif and 0x0112 in exif and exif[0x0112] != 1:
+                    transposed = ImageOps.exif_transpose(img)
+                    w, h = transposed.size if transposed is not None else img.size
+                else:
+                    w, h = img.size
+            except Exception:
+                w, h = img.size
 
             return {
                 "width": int(w),
@@ -237,7 +255,8 @@ def save_image(
                 f"Unsupported array shape {image_data.shape}. Expected (H, W, 3) or (H, W)."
             )
     elif isinstance(image_data, Image.Image):
-        img = image_data
+        transposed = ImageOps.exif_transpose(image_data)
+        img = transposed if transposed is not None else image_data
     else:
         raise ValueError(f"Expected np.ndarray or PIL.Image, got {type(image_data)}")
 

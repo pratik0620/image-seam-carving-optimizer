@@ -15,14 +15,16 @@ three RGB color channels:
 
 Boundary Handling:
 ------------------
-Boundary conditions are handled via replicate (clamp) padding (mode='edge'):
-- At x = 0 (left edge): Delta_x = I(y, 1) - I(y, 0)
-- At x = W - 1 (right edge): Delta_x = I(y, W - 1) - I(y, W - 2)
-- At y = 0 (top edge): Delta_y = I(1, x) - I(0, x)
-- At y = H - 1 (bottom edge): Delta_y = I(H - 1, x) - I(H - 2, x)
+Boundary conditions are handled with a consistent gradient convention matching interior
+central differences (which span 2 pixels). At boundaries, differences are linearly
+extrapolated (equivalent to doubling one-sided forward/backward differences):
+- At x = 0 (left edge): Delta_x = 2 * (I(y, 1) - I(y, 0))
+- At x = W - 1 (right edge): Delta_x = 2 * (I(y, W - 1) - I(y, W - 2))
+- At y = 0 (top edge): Delta_y = 2 * (I(1, x) - I(0, x))
+- At y = H - 1 (bottom edge): Delta_y = 2 * (I(H - 1, x) - I(H - 2, x))
 
-This ensures boundaries are treated symmetrically without introducing
-artificial wrap-around gradients or undefined values.
+This ensures linear gradients produce consistent energy across interior and boundary
+pixels, preventing artificial energy drop-offs at image boundaries.
 
 Rationale & Trade-offs:
 -----------------------
@@ -82,15 +84,25 @@ def compute_energy(image: np.ndarray) -> np.ndarray:
     if height == 1 and width == 1:
         return np.zeros((1, 1), dtype=np.float64)
 
-    # Replicate border padding: pads 1 pixel on top, bottom, left, right
-    # Directly allocate padded float64 buffer and copy image data to avoid
-    # allocating an intermediate (H, W, 3) float64 array.
+    # Border padding: pads 1 pixel on top, bottom, left, right.
+    # Uses linear extrapolation to ensure boundaries have the same gradient response
+    # as interior central differences for constant linear gradients.
     padded = np.empty((height + 2, width + 2, 3), dtype=np.float64)
     padded[1:-1, 1:-1, :] = image
-    padded[0, 1:-1, :] = image[0, :, :]
-    padded[-1, 1:-1, :] = image[-1, :, :]
-    padded[:, 0, :] = padded[:, 1, :]
-    padded[:, -1, :] = padded[:, -2, :]
+
+    if height > 1:
+        padded[0, 1:-1, :] = 2.0 * image[0, :, :] - image[1, :, :]
+        padded[-1, 1:-1, :] = 2.0 * image[-1, :, :] - image[-2, :, :]
+    else:
+        padded[0, 1:-1, :] = image[0, :, :]
+        padded[-1, 1:-1, :] = image[-1, :, :]
+
+    if width > 1:
+        padded[1:-1, 0, :] = 2.0 * image[:, 0, :] - image[:, 1, :]
+        padded[1:-1, -1, :] = 2.0 * image[:, -1, :] - image[:, -2, :]
+    else:
+        padded[1:-1, 0, :] = image[:, 0, :]
+        padded[1:-1, -1, :] = image[:, -1, :]
 
     # Central differences along x (horizontal) and y (vertical)
     # dx is diff between right neighbor and left neighbor

@@ -230,6 +230,101 @@ class TestImageIO(unittest.TestCase):
                 load_image(img_path)
             self.assertIn("exceed maximum supported limits", str(ctx.exception))
 
+    # --- EXIF Orientation Handling (BUG-02 Regression) ---
+
+    def test_exif_orientation_6_portrait(self) -> None:
+        """Portrait JPEG with EXIF orientation 6 is correctly transposed to portrait dimensions."""
+        # Raw buffer is 60 wide x 40 high (landscape). Orientation 6 rotates 90 deg CW -> 40 wide x 60 high (portrait).
+        im = Image.new("RGB", (60, 40), color=(120, 180, 240))
+        exif = im.getexif()
+        exif[0x0112] = 6
+        file_path = self.test_path / "exif_orientation_6.jpg"
+        im.save(file_path, format="JPEG", exif=exif)
+
+        arr = load_image(file_path)
+        # arr.shape is (height, width, channels) -> (60, 40, 3)
+        self.assertEqual(arr.shape, (60, 40, 3))
+
+        meta = get_image_metadata(file_path)
+        self.assertEqual(meta["width"], 40)
+        self.assertEqual(meta["height"], 60)
+
+    def test_exif_orientation_1_landscape(self) -> None:
+        """Landscape JPEG with EXIF orientation 1 retains normal dimensions."""
+        im = Image.new("RGB", (60, 40), color=(50, 100, 150))
+        exif = im.getexif()
+        exif[0x0112] = 1
+        file_path = self.test_path / "exif_orientation_1.jpg"
+        im.save(file_path, format="JPEG", exif=exif)
+
+        arr = load_image(file_path)
+        self.assertEqual(arr.shape, (40, 60, 3))
+
+        meta = get_image_metadata(file_path)
+        self.assertEqual(meta["width"], 60)
+        self.assertEqual(meta["height"], 40)
+
+    def test_other_exif_orientations(self) -> None:
+        """All supported EXIF orientations (2..8) are correctly handled."""
+        for ori in (2, 3, 4, 5, 7, 8):
+            im = Image.new("RGB", (60, 40), color=(10 * ori, 20, 30))
+            exif = im.getexif()
+            exif[0x0112] = ori
+            file_path = self.test_path / f"exif_ori_{ori}.jpg"
+            im.save(file_path, format="JPEG", exif=exif)
+
+            arr = load_image(file_path)
+            meta = get_image_metadata(file_path)
+
+            if ori in (5, 7, 8):
+                # 90/270 deg rotations swap dimensions: (height=60, width=40)
+                self.assertEqual(arr.shape, (60, 40, 3), f"Failed for orientation {ori}")
+                self.assertEqual(meta["width"], 40, f"Failed width for orientation {ori}")
+                self.assertEqual(meta["height"], 60, f"Failed height for orientation {ori}")
+            else:
+                # 0/180 deg flips/rotations preserve dimensions: (height=40, width=60)
+                self.assertEqual(arr.shape, (40, 60, 3), f"Failed for orientation {ori}")
+                self.assertEqual(meta["width"], 60, f"Failed width for orientation {ori}")
+                self.assertEqual(meta["height"], 40, f"Failed height for orientation {ori}")
+
+    def test_image_without_exif_metadata(self) -> None:
+        """Images without EXIF metadata (both JPEG and PNG) load with correct original dimensions."""
+        # JPEG without EXIF
+        jpg_path = self.test_path / "no_exif.jpg"
+        Image.new("RGB", (50, 30), color=(200, 100, 50)).save(jpg_path, format="JPEG")
+        arr_jpg = load_image(jpg_path)
+        self.assertEqual(arr_jpg.shape, (30, 50, 3))
+        meta_jpg = get_image_metadata(jpg_path)
+        self.assertEqual(meta_jpg["width"], 50)
+        self.assertEqual(meta_jpg["height"], 30)
+
+        # PNG without EXIF
+        png_path = self.test_path / "no_exif.png"
+        Image.new("RGB", (70, 45), color=(10, 80, 160)).save(png_path, format="PNG")
+        arr_png = load_image(png_path)
+        self.assertEqual(arr_png.shape, (45, 70, 3))
+        meta_png = get_image_metadata(png_path)
+        self.assertEqual(meta_png["width"], 70)
+        self.assertEqual(meta_png["height"], 45)
+
+    def test_save_image_from_exif_transposed_array(self) -> None:
+        """Saving an image from a transposed array writes clean pixels without orientation conflicts."""
+        im = Image.new("RGB", (60, 40), color=(120, 180, 240))
+        exif = im.getexif()
+        exif[0x0112] = 6
+        file_path = self.test_path / "input_exif6.jpg"
+        im.save(file_path, format="JPEG", exif=exif)
+
+        arr = load_image(file_path)
+        out_path = self.test_path / "output_clean.jpg"
+        save_image(arr, out_path)
+
+        reloaded = load_image(out_path)
+        self.assertEqual(reloaded.shape, (60, 40, 3))
+        meta = get_image_metadata(out_path)
+        self.assertEqual(meta["width"], 40)
+        self.assertEqual(meta["height"], 60)
+
 
 if __name__ == "__main__":
     unittest.main()

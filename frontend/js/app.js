@@ -23,6 +23,7 @@ class SeamCarvingApp {
       throw new Error('Application root element #app not found in document.');
     }
 
+    this.isProcessing = false;
     this.init();
   }
 
@@ -179,6 +180,10 @@ class SeamCarvingApp {
    * Primary processing handler: Calls POST /api/resize on backend and renders actual outputs.
    */
   async handleProcessRequest(targetWidth, targetHeight) {
+    if (this.isProcessing) {
+      return;
+    }
+
     const state = store.getState();
     if (!state.image) {
       this.dimensionControls.showError('Please upload an image before resizing.');
@@ -190,8 +195,9 @@ class SeamCarvingApp {
     store.clearErrors();
     store.setResults(null);
 
-    // Set processing loading indicator
-    store.setProcessing(true, 40, 'Executing dynamic programming seam carving on server...');
+    // Set processing loading indicator (indeterminate, no fabricated percentage)
+    this.isProcessing = true;
+    store.setProcessing(true, null, 'Processing image...');
 
     try {
       const results = await apiService.resizeImage(targetWidth, targetHeight, state.image);
@@ -207,11 +213,13 @@ class SeamCarvingApp {
       }, 150);
     } catch (error) {
       console.error('Error during seam carving execution:', error);
-      store.setProcessing(false, 0, '');
+      store.setProcessing(false, null, '');
 
       const errorMsg = error.message || 'An error occurred during image processing.';
       this.dimensionControls.showError(errorMsg);
       store.setErrors({ general: errorMsg });
+    } finally {
+      this.isProcessing = false;
     }
   }
 

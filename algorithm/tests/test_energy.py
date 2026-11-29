@@ -104,6 +104,92 @@ class TestEnergyAndHeatmap(unittest.TestCase):
         # Edge energy must be strictly greater than interior flat regions
         self.assertTrue(np.all(energy[:, 4] > energy[:, 0]))
 
+    # --- 4b. Synthetic Boundary Consistency Tests (BUG-03 Regression) ---
+
+    def test_horizontal_linear_gradient_boundary_consistency(self) -> None:
+        """Horizontal linear gradient produces identical energy across interior and boundaries."""
+        height, width = 8, 12
+        slope = 7.5
+        img = np.zeros((height, width, 3), dtype=np.float64)
+        for x in range(width):
+            img[:, x, :] = slope * x
+
+        energy = compute_energy(img)
+
+        # Expected gradient: dx = 2 * slope on each channel, dy = 0
+        expected_energy = math.sqrt(3.0 * ((2.0 * slope) ** 2))
+
+        # Boundary pixels: x = 0 (left) and x = width - 1 (right)
+        np.testing.assert_allclose(energy[:, 0], expected_energy, rtol=1e-10)
+        np.testing.assert_allclose(energy[:, -1], expected_energy, rtol=1e-10)
+
+        # Interior pixels
+        np.testing.assert_allclose(energy[:, 1:-1], expected_energy, rtol=1e-10)
+
+        # Every pixel must match the expected energy
+        np.testing.assert_allclose(energy, expected_energy, rtol=1e-10)
+
+    def test_vertical_linear_gradient_boundary_consistency(self) -> None:
+        """Vertical linear gradient produces identical energy across interior and boundaries."""
+        height, width = 12, 8
+        slope = 4.25
+        img = np.zeros((height, width, 3), dtype=np.float64)
+        for y in range(height):
+            img[y, :, :] = slope * y
+
+        energy = compute_energy(img)
+
+        # Expected gradient: dy = 2 * slope on each channel, dx = 0
+        expected_energy = math.sqrt(3.0 * ((2.0 * slope) ** 2))
+
+        # Boundary pixels: y = 0 (top) and y = height - 1 (bottom)
+        np.testing.assert_allclose(energy[0, :], expected_energy, rtol=1e-10)
+        np.testing.assert_allclose(energy[-1, :], expected_energy, rtol=1e-10)
+
+        # Interior pixels
+        np.testing.assert_allclose(energy[1:-1, :], expected_energy, rtol=1e-10)
+
+        # Every pixel must match the expected energy
+        np.testing.assert_allclose(energy, expected_energy, rtol=1e-10)
+
+    def test_uniform_image_boundary_and_interior_zero(self) -> None:
+        """Uniform color image produces zero energy at both boundary and interior pixels."""
+        height, width = 15, 20
+        img = np.full((height, width, 3), 175, dtype=np.uint8)
+
+        energy = compute_energy(img)
+
+        # Boundary pixels
+        self.assertTrue(np.all(energy[0, :] == 0.0))
+        self.assertTrue(np.all(energy[-1, :] == 0.0))
+        self.assertTrue(np.all(energy[:, 0] == 0.0))
+        self.assertTrue(np.all(energy[:, -1] == 0.0))
+
+        # Entire energy map
+        np.testing.assert_array_equal(energy, np.zeros((height, width), dtype=np.float64))
+
+    def test_sharp_boundaries_energy_response(self) -> None:
+        """Image with sharp boundary transitions produces exact expected gradient response."""
+        height, width = 8, 8
+        # Black image with bright white left edge (column 0 = 255)
+        img = np.zeros((height, width, 3), dtype=np.float64)
+        img[:, 0, :] = 255.0
+
+        energy = compute_energy(img)
+
+        # At column 0: dx = 2 * (img[:, 1] - img[:, 0]) = 2 * (0 - 255) = -510
+        # Expected energy = sqrt(3 * (-510)^2) = 510 * sqrt(3) ≈ 883.3459
+        expected_col0_energy = math.sqrt(3.0 * ((2.0 * 255.0) ** 2))
+        np.testing.assert_allclose(energy[:, 0], expected_col0_energy, rtol=1e-10)
+
+        # At column 1: dx = img[:, 2] - img[:, 0] = 0 - 255 = -255
+        # Expected energy = sqrt(3 * (-255)^2) = 255 * sqrt(3) ≈ 441.6729
+        expected_col1_energy = math.sqrt(3.0 * (255.0 ** 2))
+        np.testing.assert_allclose(energy[:, 1], expected_col1_energy, rtol=1e-10)
+
+        # Flat interior beyond column 1 should be zero
+        self.assertTrue(np.all(energy[:, 2:] == 0.0))
+
     # --- 5. Heatmap Dimensions and Saving ---
 
     def test_heatmap_dimensions_and_saving(self) -> None:

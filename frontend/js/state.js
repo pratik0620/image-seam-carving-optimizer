@@ -25,7 +25,7 @@ const initialState = {
   // Processing state
   processing: {
     isActive: false,
-    progress: 0,
+    progress: null,
     message: '',
   },
 
@@ -104,14 +104,14 @@ class StateStore {
     this.notify(['errors']);
   }
 
-  setProcessing(isActive, progress = 0, message = '') {
+  setProcessing(isActive, progress = null, message = '') {
     this.state.processing = { isActive, progress, message };
     this.notify(['processing']);
   }
 
   setResults(results) {
     this.state.results = results;
-    this.state.processing = { isActive: false, progress: 100, message: 'Complete' };
+    this.state.processing = { isActive: false, progress: null, message: results ? 'Complete' : '' };
     this.notify(['results', 'processing']);
   }
 

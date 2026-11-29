@@ -108,13 +108,13 @@ export function createDimensionControls({ onProcessRequest }) {
       </div>
 
       <!-- Live progress status bar for algorithm execution -->
-      <div class="progress-container" id="process-progress-container" style="display: none;">
-        <div class="progress-bar-track">
-          <div class="progress-bar-fill" id="process-progress-fill" style="width: 0%;"></div>
+      <div class="progress-container" id="process-progress-container" style="display: none;" role="status" aria-live="polite" aria-atomic="true">
+        <div class="progress-bar-track" role="progressbar" aria-label="Processing image" aria-busy="false">
+          <div class="progress-bar-fill progress-bar-indeterminate" id="process-progress-fill"></div>
         </div>
         <div class="progress-status-row">
-          <span class="progress-status-text" id="process-status-text">Initializing seam carving pipeline...</span>
-          <span class="progress-percent-text" id="process-percent-text">0%</span>
+          <span class="progress-status-text" id="process-status-text">Processing image...</span>
+          <span class="progress-percent-text" id="process-percent-text" style="display: none;"></span>
         </div>
       </div>
     </form>
@@ -238,6 +238,7 @@ export function createDimensionControls({ onProcessRequest }) {
   // Handle Form Submission
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (isProcessingCurrently) return;
     generalError.style.display = 'none';
     const validation = validate();
     if (!validation.isValid) return;
@@ -292,37 +293,74 @@ export function createDimensionControls({ onProcessRequest }) {
     }
   };
 
-  container.setProcessingState = function (isProcessing, progress = 0, message = '') {
+  let isProcessingCurrently = false;
+  let statusInterval = null;
+  const statusSteps = [
+    'Analyzing image dimensions...',
+    'Calculating energy map...',
+    'Finding minimum-energy seams...',
+    'Removing seams and resizing image...',
+    'Generating visualizations...',
+    'Finalizing results...',
+  ];
+
+  container.setProcessingState = function (isProcessing, progress = null, message = '') {
+    if (statusInterval) {
+      clearInterval(statusInterval);
+      statusInterval = null;
+    }
+
     if (isProcessing) {
+      isProcessingCurrently = true;
       processBtn.disabled = true;
+      processBtn.setAttribute('aria-disabled', 'true');
       widthInput.disabled = true;
       heightInput.disabled = true;
       presetPills.forEach((p) => (p.disabled = true));
       processBtnText.textContent = 'Processing Image...';
       processSpinner.style.display = 'inline-block';
       idleIcon.style.display = 'none';
+
       progressContainer.style.display = 'block';
-      progressFill.style.width = `${progress}%`;
-      percentText.textContent = `${progress}%`;
-      statusText.textContent = message || 'Processing seams...';
+      const track = container.querySelector('.progress-bar-track');
+      if (track) track.setAttribute('aria-busy', 'true');
+
+      progressFill.classList.add('progress-bar-indeterminate');
+      progressFill.style.width = '';
+      percentText.textContent = '';
+      percentText.style.display = 'none';
+
+      statusText.textContent = message || 'Processing image...';
+
+      let stepIndex = 0;
+      statusInterval = setInterval(() => {
+        if (stepIndex < statusSteps.length) {
+          statusText.textContent = statusSteps[stepIndex];
+          stepIndex++;
+        }
+      }, 2500);
+      if (typeof statusInterval?.unref === 'function') {
+        statusInterval.unref();
+      }
     } else {
+      isProcessingCurrently = false;
       processBtn.disabled = false;
+      processBtn.removeAttribute('aria-disabled');
       widthInput.disabled = false;
       heightInput.disabled = false;
       presetPills.forEach((p) => (p.disabled = false));
       processBtnText.textContent = 'Process Image';
       processSpinner.style.display = 'none';
       idleIcon.style.display = 'inline-block';
-      if (progress >= 100) {
-        progressFill.style.width = '100%';
-        percentText.textContent = '100%';
-        statusText.textContent = 'Complete';
-        setTimeout(() => {
-          progressContainer.style.display = 'none';
-        }, 1200);
-      } else {
-        progressContainer.style.display = 'none';
-      }
+
+      const track = container.querySelector('.progress-bar-track');
+      if (track) track.setAttribute('aria-busy', 'false');
+
+      progressFill.classList.remove('progress-bar-indeterminate');
+      progressFill.style.width = '0%';
+      progressContainer.style.display = 'none';
+      percentText.textContent = '';
+      percentText.style.display = 'none';
     }
   };
 

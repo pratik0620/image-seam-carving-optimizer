@@ -18,6 +18,11 @@ async function uploadImage(req, res, next) {
     tempPath = req.file.path;
 
     const metadata = await sharp(tempPath).metadata();
+    const isRotated =
+      metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8;
+    const width = isRotated ? metadata.height : metadata.width;
+    const height = isRotated ? metadata.width : metadata.height;
+
     const extensions = {
       jpeg: ".jpg",
       png: ".png",
@@ -29,7 +34,7 @@ async function uploadImage(req, res, next) {
       throw error;
     }
 
-    if (!metadata.width || !metadata.height) {
+    if (!width || !height) {
       const error = new Error("The uploaded image has invalid dimensions.");
       error.status = 400;
       throw error;
@@ -55,11 +60,11 @@ async function uploadImage(req, res, next) {
         originalName: req.file.originalname,
         filename,
         format: metadata.format,
-        width: metadata.width,
-        height: metadata.height,
+        width,
+        height,
         sizeBytes: req.file.size,
-        totalPixels: metadata.width * metadata.height,
-        aspectRatio: `${metadata.width}:${metadata.height}`,
+        totalPixels: width * height,
+        aspectRatio: `${width}:${height}`,
         storagePath: path
           .relative(projectRoot, finalPath)
           .split(path.sep)

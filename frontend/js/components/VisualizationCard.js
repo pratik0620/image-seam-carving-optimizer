@@ -50,7 +50,7 @@ export function createVisualizationCard({
   let currentTitle = title;
 
   function triggerExpand() {
-    if (typeof onExpand === 'function' && imgEl.src) {
+    if (typeof onExpand === 'function' && imgEl.src && imgEl.style.display !== 'none') {
       onExpand(imgEl.src, currentTitle, `${description} — ${currentCaption || ''}`);
     }
   }
@@ -66,6 +66,10 @@ export function createVisualizationCard({
   card.update = function (newImageUrl, newCaption, updatedTitle) {
     if (newImageUrl) {
       imgEl.src = newImageUrl;
+      imgEl.style.display = 'block';
+    } else if (newImageUrl === '') {
+      imgEl.removeAttribute('src');
+      imgEl.style.display = 'none';
     }
     if (newCaption !== undefined) {
       currentCaption = newCaption;
@@ -73,6 +77,10 @@ export function createVisualizationCard({
     }
     if (updatedTitle) {
       currentTitle = updatedTitle;
+      const titleEl = card.querySelector('.viz-title');
+      if (titleEl) {
+        titleEl.textContent = updatedTitle;
+      }
     }
   };
 
