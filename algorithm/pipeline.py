@@ -39,7 +39,61 @@ from algorithm.seam_finder import find_horizontal_seam, find_vertical_seam
 from algorithm.seam_removal import remove_horizontal_seam, remove_vertical_seam
 
 
-def resize_width(image: np.ndarray, target_width: int) -> np.ndarray:
+def _validate_rgb_image(image: np.ndarray) -> tuple[int, int]:
+    """Validate that input is a non-empty 3-channel uint8 RGB array and return (height, width)."""
+    if not isinstance(image, np.ndarray):
+        raise TypeError(f"Expected image to be a numpy.ndarray, got {type(image).__name__}")
+
+    if image.ndim != 3:
+        raise ValueError(
+            f"Expected 3-dimensional image array with shape (height, width, 3), got ndim={image.ndim}"
+        )
+
+    if image.shape[2] != 3:
+        raise ValueError(
+            f"Expected exactly 3 channels (RGB) along axis 2, got {image.shape[2]} channels"
+        )
+
+    height, width, _ = image.shape
+    if height == 0 or width == 0:
+        raise ValueError(f"Image dimensions must be non-zero, got shape {image.shape}")
+
+    if image.dtype != np.uint8:
+        raise ValueError(f"Expected image array with dtype uint8, got {image.dtype}")
+
+    return height, width
+
+
+def _validate_target_dimension(target_value: Any, current_max: int, param_name: str) -> int:
+    """Validate target dimension as a positive integer not exceeding current_max."""
+    # In Python, bool is a subclass of int; reject it explicitly.
+    if isinstance(target_value, bool):
+        raise TypeError(f"{param_name} must be an integer, got bool ({target_value})")
+
+    if not isinstance(target_value, (int, np.integer)):
+        raise TypeError(
+            f"{param_name} must be an integer, got {type(target_value).__name__}"
+        )
+
+    validated = int(target_value)
+    if validated <= 0:
+        raise ValueError(f"{param_name} must be positive, got {validated}")
+
+    if validated > current_max:
+        axis_label = "width" if "width" in param_name else "height"
+        raise ValueError(
+            f"{param_name} ({validated}) cannot be greater than original {axis_label} ({current_max}). "
+            "Enlargement is not supported."
+        )
+
+    return validated
+
+
+def resize_width(
+    image: np.ndarray,
+    target_width: int,
+    return_seams: bool = False,
+) -> np.ndarray | tuple[np.ndarray, list[np.ndarray]]:
     """Resize an RGB image to a target width using content-aware seam carving.
 
     Iteratively removes the lowest-energy vertical seam until the image width
@@ -48,10 +102,12 @@ def resize_width(image: np.ndarray, target_width: int) -> np.ndarray:
     Args:
         image: RGB NumPy array of shape (height, width, 3) with dtype uint8.
         target_width: Integer desired width (1 <= target_width <= current_width).
+        return_seams: When True, also return the list of removed vertical seams in
+                      removal order (each in the coordinate frame of its step).
 
     Returns:
-        np.ndarray: A new RGB NumPy array of shape (height, target_width, 3)
-                    with dtype uint8.
+        np.ndarray: Resized RGB array of shape (height, target_width, 3) when return_seams is False.
+        tuple[np.ndarray, list[np.ndarray]]: (resized_image, seams) when return_seams is True.
 
     Raises:
         TypeError: If image is not a numpy.ndarray, or if target_width is not an integer
@@ -59,56 +115,18 @@ def resize_width(image: np.ndarray, target_width: int) -> np.ndarray:
         ValueError: If image dimensions or dtype are invalid, target_width <= 0,
                     or target_width > current_width (enlargement is unsupported).
     """
-    # --- Image Validation ---
-    if not isinstance(image, np.ndarray):
-        raise TypeError(f"Expected image to be a numpy.ndarray, got {type(image).__name__}")
-
-    if image.ndim != 3:
-        raise ValueError(
-            f"Expected 3-dimensional image array with shape (height, width, 3), got ndim={image.ndim}"
-        )
-
-    if image.shape[2] != 3:
-        raise ValueError(
-            f"Expected exactly 3 channels (RGB) along axis 2, got {image.shape[2]} channels"
-        )
-
-    height, current_width, _ = image.shape
-    if height == 0 or current_width == 0:
-        raise ValueError(f"Image dimensions must be non-zero, got shape {image.shape}")
-
-    if image.dtype != np.uint8:
-        raise ValueError(f"Expected image array with dtype uint8, got {image.dtype}")
-
-    # --- Target Width Validation ---
-    # In Python, bool is a subclass of int (isinstance(True, int) is True).
-    # Explicitly reject bool to prevent bugs from passing boolean flags.
-    if isinstance(target_width, bool):
-        raise TypeError(f"target_width must be an integer, got bool ({target_width})")
-
-    if not isinstance(target_width, (int, np.integer)):
-        raise TypeError(
-            f"target_width must be an integer, got {type(target_width).__name__}"
-        )
-
-    target_width = int(target_width)
-
-    if target_width <= 0:
-        raise ValueError(f"target_width must be positive, got {target_width}")
-
-    if target_width > current_width:
-        raise ValueError(
-            f"target_width ({target_width}) cannot be greater than original width ({current_width}). "
-            "Enlargement is not supported."
-        )
+    _, current_width = _validate_rgb_image(image)
+    target_width = _validate_target_dimension(target_width, current_width, "target_width")
 
     # --- Identity Base Case ---
     if target_width == current_width:
-        return image.copy()
+        copied = image.copy()
+        return (copied, []) if return_seams else copied
 
     # --- Iterative Seam Carving Pipeline ---
     current_image = image.copy()
     num_seams_to_remove = current_width - target_width
+    removed_seams: list[np.ndarray] = []
 
     for _ in range(num_seams_to_remove):
         # 1. Compute dual-gradient energy map for current image state
@@ -116,14 +134,22 @@ def resize_width(image: np.ndarray, target_width: int) -> np.ndarray:
 
         # 2. Find minimum-energy connected vertical seam via DP
         seam = find_vertical_seam(energy_map)
+        if return_seams:
+            removed_seams.append(seam)
 
         # 3. Carve seam and shrink width by 1 pixel
         current_image = remove_vertical_seam(current_image, seam)
 
+    if return_seams:
+        return current_image, removed_seams
     return current_image
 
 
-def resize_height(image: np.ndarray, target_height: int) -> np.ndarray:
+def resize_height(
+    image: np.ndarray,
+    target_height: int,
+    return_seams: bool = False,
+) -> np.ndarray | tuple[np.ndarray, list[np.ndarray]]:
     """Resize an RGB image to a target height using content-aware seam carving.
 
     Iteratively removes the lowest-energy horizontal seam until the image height
@@ -132,10 +158,12 @@ def resize_height(image: np.ndarray, target_height: int) -> np.ndarray:
     Args:
         image: RGB NumPy array of shape (height, width, 3) with dtype uint8.
         target_height: Integer desired height (1 <= target_height <= current_height).
+        return_seams: When True, also return the list of removed horizontal seams in
+                      removal order (each in the coordinate frame of its step).
 
     Returns:
-        np.ndarray: A new RGB NumPy array of shape (target_height, width, 3)
-                    with dtype uint8.
+        np.ndarray: Resized RGB array of shape (target_height, width, 3) when return_seams is False.
+        tuple[np.ndarray, list[np.ndarray]]: (resized_image, seams) when return_seams is True.
 
     Raises:
         TypeError: If image is not a numpy.ndarray, or if target_height is not an integer
@@ -143,56 +171,18 @@ def resize_height(image: np.ndarray, target_height: int) -> np.ndarray:
         ValueError: If image dimensions or dtype are invalid, target_height <= 0,
                     or target_height > current_height (enlargement is unsupported).
     """
-    # --- Image Validation ---
-    if not isinstance(image, np.ndarray):
-        raise TypeError(f"Expected image to be a numpy.ndarray, got {type(image).__name__}")
-
-    if image.ndim != 3:
-        raise ValueError(
-            f"Expected 3-dimensional image array with shape (height, width, 3), got ndim={image.ndim}"
-        )
-
-    if image.shape[2] != 3:
-        raise ValueError(
-            f"Expected exactly 3 channels (RGB) along axis 2, got {image.shape[2]} channels"
-        )
-
-    current_height, width, _ = image.shape
-    if current_height == 0 or width == 0:
-        raise ValueError(f"Image dimensions must be non-zero, got shape {image.shape}")
-
-    if image.dtype != np.uint8:
-        raise ValueError(f"Expected image array with dtype uint8, got {image.dtype}")
-
-    # --- Target Height Validation ---
-    # In Python, bool is a subclass of int (isinstance(True, int) is True).
-    # Explicitly reject bool to prevent bugs from passing boolean flags.
-    if isinstance(target_height, bool):
-        raise TypeError(f"target_height must be an integer, got bool ({target_height})")
-
-    if not isinstance(target_height, (int, np.integer)):
-        raise TypeError(
-            f"target_height must be an integer, got {type(target_height).__name__}"
-        )
-
-    target_height = int(target_height)
-
-    if target_height <= 0:
-        raise ValueError(f"target_height must be positive, got {target_height}")
-
-    if target_height > current_height:
-        raise ValueError(
-            f"target_height ({target_height}) cannot be greater than original height ({current_height}). "
-            "Enlargement is not supported."
-        )
+    current_height, _ = _validate_rgb_image(image)
+    target_height = _validate_target_dimension(target_height, current_height, "target_height")
 
     # --- Identity Base Case ---
     if target_height == current_height:
-        return image.copy()
+        copied = image.copy()
+        return (copied, []) if return_seams else copied
 
     # --- Iterative Horizontal Seam Carving Pipeline ---
     current_image = image.copy()
     num_seams_to_remove = current_height - target_height
+    removed_seams: list[np.ndarray] = []
 
     for _ in range(num_seams_to_remove):
         # 1. Compute dual-gradient energy map for current image state
@@ -200,9 +190,13 @@ def resize_height(image: np.ndarray, target_height: int) -> np.ndarray:
 
         # 2. Find minimum-energy connected horizontal seam via DP
         seam = find_horizontal_seam(energy_map)
+        if return_seams:
+            removed_seams.append(seam)
 
         # 3. Carve horizontal seam and shrink height by 1 pixel
         current_image = remove_horizontal_seam(current_image, seam)
 
+    if return_seams:
+        return current_image, removed_seams
     return current_image
 

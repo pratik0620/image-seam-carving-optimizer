@@ -71,11 +71,11 @@ export function createDimensionControls({ onProcessRequest }) {
       <!-- Quick presets -->
       <div class="presets-row">
         <span class="presets-label">Quick Presets:</span>
-        <button type="button" class="preset-pill" data-w-pct="0.9" data-h-pct="1.0">-10% Width</button>
-        <button type="button" class="preset-pill" data-w-pct="0.8" data-h-pct="1.0">-20% Width</button>
-        <button type="button" class="preset-pill" data-w-pct="1.0" data-h-pct="0.85">-15% Height</button>
-        <button type="button" class="preset-pill" data-w-pct="0.85" data-h-pct="0.85">-15% Both</button>
-        <button type="button" class="preset-pill" data-w-pct="0.75" data-h-pct="0.75">-25% Both</button>
+        <button type="button" class="preset-pill" data-w-pct="0.9" data-h-pct="1.0" aria-pressed="false">-10% Width</button>
+        <button type="button" class="preset-pill" data-w-pct="0.8" data-h-pct="1.0" aria-pressed="false">-20% Width</button>
+        <button type="button" class="preset-pill" data-w-pct="1.0" data-h-pct="0.85" aria-pressed="false">-15% Height</button>
+        <button type="button" class="preset-pill" data-w-pct="0.9" data-h-pct="0.9" aria-pressed="false">-10% Both</button>
+        <button type="button" class="preset-pill" data-w-pct="0.85" data-h-pct="0.85" aria-pressed="false">-15% Both</button>
       </div>
 
       <!-- Reduction projection note -->
@@ -205,32 +205,65 @@ export function createDimensionControls({ onProcessRequest }) {
     return validation;
   }
 
+  function computePresetTarget(pill) {
+    const wPct = parseFloat(pill.dataset.wPct);
+    const hPct = parseFloat(pill.dataset.hPct);
+    return {
+      width: Math.max(1, Math.round(origWidth * wPct)),
+      height: Math.max(1, Math.round(origHeight * hPct)),
+    };
+  }
+
+  function syncActivePreset(tw, th, explicitPill = null) {
+    presetPills.forEach((pill) => {
+      let isActive = false;
+      if (origWidth && origHeight) {
+        if (explicitPill) {
+          isActive = pill === explicitPill;
+        } else {
+          const preset = computePresetTarget(pill);
+          isActive = tw === preset.width && th === preset.height;
+        }
+      }
+      if (isActive) {
+        pill.classList.add('active');
+        pill.setAttribute?.('aria-pressed', 'true');
+      } else {
+        pill.classList.remove('active');
+        pill.setAttribute?.('aria-pressed', 'false');
+      }
+    });
+  }
+
   widthInput.addEventListener('input', () => {
     generalError.style.display = 'none';
-    store.setTargetDimensions(Number(widthInput.value), Number(heightInput.value));
+    const tw = Number(widthInput.value);
+    const th = Number(heightInput.value);
+    store.setTargetDimensions(tw, th);
+    syncActivePreset(tw, th);
     validate();
   });
 
   heightInput.addEventListener('input', () => {
     generalError.style.display = 'none';
-    store.setTargetDimensions(Number(widthInput.value), Number(heightInput.value));
+    const tw = Number(widthInput.value);
+    const th = Number(heightInput.value);
+    store.setTargetDimensions(tw, th);
+    syncActivePreset(tw, th);
     validate();
   });
 
   // Handle Preset Clicks
   presetPills.forEach((pill) => {
     pill.addEventListener('click', () => {
-      if (!origWidth || !origHeight) return;
+      if (!origWidth || !origHeight || isProcessingCurrently) return;
       generalError.style.display = 'none';
-      const wPct = parseFloat(pill.dataset.wPct);
-      const hPct = parseFloat(pill.dataset.hPct);
-
-      const newW = Math.max(1, Math.round(origWidth * wPct));
-      const newH = Math.max(1, Math.round(origHeight * hPct));
+      const { width: newW, height: newH } = computePresetTarget(pill);
 
       widthInput.value = newW;
       heightInput.value = newH;
       store.setTargetDimensions(newW, newH);
+      syncActivePreset(newW, newH, pill);
       validate();
     });
   });
@@ -271,6 +304,7 @@ export function createDimensionControls({ onProcessRequest }) {
     if (targetDims && targetDims.width && targetDims.height) {
       widthInput.value = targetDims.width;
       heightInput.value = targetDims.height;
+      syncActivePreset(Number(targetDims.width), Number(targetDims.height));
     } else {
       // Default to 85%
       const defW = Math.max(1, Math.round(origWidth * 0.85));
@@ -278,6 +312,7 @@ export function createDimensionControls({ onProcessRequest }) {
       widthInput.value = defW;
       heightInput.value = defH;
       store.setTargetDimensions(defW, defH);
+      syncActivePreset(defW, defH);
     }
 
     validate();

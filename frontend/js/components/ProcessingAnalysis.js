@@ -65,8 +65,8 @@ export function createProcessingAnalysis({ onCardExpand }) {
   const cardSeamViz = createVisualizationCard({
     id: 'seam-viz',
     title: 'Seam Visualization',
-    description: 'Selected minimum-energy seams.',
-    caption: 'Optimal minimum-energy vertical seam path (red overlay)',
+    description: 'All minimum-energy seams removed by the algorithm.',
+    caption: 'All removed minimum-energy seams mapped to original coordinates (red overlay)',
     imageUrl: '',
     onExpand: onCardExpand,
   });
@@ -82,10 +82,10 @@ export function createProcessingAnalysis({ onCardExpand }) {
 
   seamToggleRow.innerHTML = `
     <button type="button" class="preset-pill active" id="btn-toggle-v-seam" style="font-size: 0.75rem; padding: 0.2rem 0.55rem; cursor: pointer;">
-      Vertical Seam
+      Vertical Seams
     </button>
     <button type="button" class="preset-pill" id="btn-toggle-h-seam" style="font-size: 0.75rem; padding: 0.2rem 0.55rem; cursor: pointer;">
-      Horizontal Seam
+      Horizontal Seams
     </button>
   `;
 
@@ -104,56 +104,71 @@ export function createProcessingAnalysis({ onCardExpand }) {
   let hSeamsCount = 0;
   let activeSeamMode = 'vertical';
 
+  function formatSeamLabel(directionLabel, count) {
+    return count === 1 ? `${directionLabel} Seam (1)` : `${directionLabel} Seams (${count})`;
+  }
+
+  function styleToggleButton(btn, isSelected) {
+    if (isSelected) {
+      btn.classList.add('active');
+      btn.style.backgroundColor = 'var(--color-accent-light)';
+      btn.style.borderColor = 'var(--color-accent-teal)';
+      btn.style.color = 'var(--color-accent-teal)';
+      btn.style.fontWeight = '600';
+      btn.setAttribute?.('aria-pressed', 'true');
+    } else {
+      btn.classList.remove('active');
+      btn.style.backgroundColor = 'var(--color-page-bg)';
+      btn.style.borderColor = 'var(--color-border)';
+      btn.style.color = 'var(--color-text-primary)';
+      btn.style.fontWeight = 'normal';
+      btn.setAttribute?.('aria-pressed', 'false');
+    }
+  }
+
   function updateToggleButtons() {
     if (hasVSeams) {
       btnVSeam.disabled = false;
       btnVSeam.style.opacity = '1';
       btnVSeam.style.cursor = 'pointer';
-      btnVSeam.title = 'View vertical seam visualization';
-      btnVSeam.textContent = vSeamsCount > 0 ? `Vertical Seam (${vSeamsCount})` : 'Vertical Seam';
+      btnVSeam.title = `View all ${vSeamsCount} removed vertical seam${vSeamsCount === 1 ? '' : 's'}`;
+      btnVSeam.textContent = vSeamsCount > 0 ? formatSeamLabel('Vertical', vSeamsCount) : 'Vertical Seams';
     } else {
       btnVSeam.disabled = true;
       btnVSeam.style.opacity = '0.45';
       btnVSeam.style.cursor = 'not-allowed';
       btnVSeam.title = 'No vertical seams were removed';
-      btnVSeam.textContent = 'Vertical Seam (0)';
+      btnVSeam.textContent = 'Vertical Seams (0)';
     }
 
     if (hasHSeams) {
       btnHSeam.disabled = false;
       btnHSeam.style.opacity = '1';
       btnHSeam.style.cursor = 'pointer';
-      btnHSeam.title = 'View horizontal seam visualization';
-      btnHSeam.textContent = hSeamsCount > 0 ? `Horizontal Seam (${hSeamsCount})` : 'Horizontal Seam';
+      btnHSeam.title = `View all ${hSeamsCount} removed horizontal seam${hSeamsCount === 1 ? '' : 's'}`;
+      btnHSeam.textContent = hSeamsCount > 0 ? formatSeamLabel('Horizontal', hSeamsCount) : 'Horizontal Seams';
     } else {
       btnHSeam.disabled = true;
       btnHSeam.style.opacity = '0.45';
       btnHSeam.style.cursor = 'not-allowed';
       btnHSeam.title = 'No horizontal seams were removed';
-      btnHSeam.textContent = 'Horizontal Seam (0)';
+      btnHSeam.textContent = 'Horizontal Seams (0)';
     }
   }
 
   function applySeamMode(mode) {
     activeSeamMode = mode;
     if (mode === 'vertical') {
-      btnVSeam.classList.add('active');
-      btnVSeam.style.backgroundColor = 'var(--color-accent-light)';
-      btnVSeam.style.borderColor = 'var(--color-accent-teal)';
-      btnVSeam.style.color = 'var(--color-accent-teal)';
-      btnVSeam.style.fontWeight = '600';
-
-      btnHSeam.classList.remove('active');
-      btnHSeam.style.backgroundColor = 'var(--color-page-bg)';
-      btnHSeam.style.borderColor = 'var(--color-border)';
-      btnHSeam.style.color = 'var(--color-text-primary)';
-      btnHSeam.style.fontWeight = 'normal';
+      styleToggleButton(btnVSeam, true);
+      styleToggleButton(btnHSeam, false);
 
       if (hasVSeams && currentVUrl) {
+        const countLabel = formatSeamLabel('Vertical', vSeamsCount);
+        const plural = vSeamsCount === 1 ? 'seam' : 'seams';
         cardSeamViz.update(
           currentVUrl,
-          'Optimal minimum-energy vertical seam path (red overlay)',
-          'Seam Visualization: Vertical Seam'
+          `Showing all ${vSeamsCount} removed vertical ${plural} mapped to original image coordinates (red overlay).`,
+          `Seam Visualization: ${countLabel}`
         );
       } else {
         cardSeamViz.update(
@@ -163,23 +178,19 @@ export function createProcessingAnalysis({ onCardExpand }) {
         );
       }
     } else if (mode === 'horizontal') {
-      btnHSeam.classList.add('active');
-      btnHSeam.style.backgroundColor = 'var(--color-accent-light)';
-      btnHSeam.style.borderColor = 'var(--color-accent-teal)';
-      btnHSeam.style.color = 'var(--color-accent-teal)';
-      btnHSeam.style.fontWeight = '600';
-
-      btnVSeam.classList.remove('active');
-      btnVSeam.style.backgroundColor = 'var(--color-page-bg)';
-      btnVSeam.style.borderColor = 'var(--color-border)';
-      btnVSeam.style.color = 'var(--color-text-primary)';
-      btnVSeam.style.fontWeight = 'normal';
+      styleToggleButton(btnHSeam, true);
+      styleToggleButton(btnVSeam, false);
 
       if (hasHSeams && currentHUrl) {
+        const countLabel = formatSeamLabel('Horizontal', hSeamsCount);
+        const plural = hSeamsCount === 1 ? 'seam' : 'seams';
+        const stageNote = vSeamsCount > 0
+          ? ' (selected after vertical seam removal and mapped back to original coordinates)'
+          : ' mapped to original image coordinates';
         cardSeamViz.update(
           currentHUrl,
-          'Optimal minimum-energy horizontal seam path (red overlay)',
-          'Seam Visualization: Horizontal Seam'
+          `Showing all ${hSeamsCount} removed horizontal ${plural}${stageNote} (red overlay).`,
+          `Seam Visualization: ${countLabel}`
         );
       } else {
         cardSeamViz.update(
@@ -189,8 +200,8 @@ export function createProcessingAnalysis({ onCardExpand }) {
         );
       }
     } else {
-      btnVSeam.classList.remove('active');
-      btnHSeam.classList.remove('active');
+      styleToggleButton(btnVSeam, false);
+      styleToggleButton(btnHSeam, false);
       cardSeamViz.update(
         '',
         'No seams were removed (target dimensions match original).',

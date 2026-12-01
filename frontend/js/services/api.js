@@ -230,7 +230,7 @@ export async function resizeImage(targetWidth, targetHeight, originalInfo = {}) 
       },
       seamVisualization: {
         title: 'Seam Visualization',
-        description: 'Selected lowest-energy dynamic programming paths.',
+        description: 'All lowest-energy dynamic programming seam paths removed.',
         verticalUrl: seamVerticalUrl,
         horizontalUrl: seamHorizontalUrl,
         verticalSeamsRemoved: vSeams,
@@ -239,7 +239,7 @@ export async function resizeImage(targetWidth, targetHeight, originalInfo = {}) 
         hasHorizontalSeams: hSeams > 0,
         url: vSeams > 0 ? seamVerticalUrl : (hSeams > 0 ? seamHorizontalUrl : seamVerticalUrl),
         type: 'overlay',
-        caption: 'Dynamic programming lowest-energy seam paths (red overlay)',
+        caption: 'All removed minimum-energy seam paths mapped to original coordinates (red overlay)',
       },
     },
     resizedImage: {

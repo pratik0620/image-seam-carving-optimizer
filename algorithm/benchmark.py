@@ -30,7 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import numpy as np
 
-from algorithm.image_io import get_image_metadata, load_image
+from algorithm.image_io import load_image
 from algorithm.pipeline import resize_height, resize_width
 from algorithm.run import resolve_input_path
 

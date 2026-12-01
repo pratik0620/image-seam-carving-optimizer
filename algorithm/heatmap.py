@@ -54,17 +54,22 @@ def normalize_energy_map(energy_map: np.ndarray) -> np.ndarray:
 def _apply_colormap(normalized: np.ndarray, colormap: str) -> np.ndarray:
     """Apply a colormap to a [0.0, 1.0] normalized 2D array, returning an RGB uint8 array."""
     if colormap == "grayscale":
-        # Grayscale: repeat normalized brightness across 3 RGB channels
+        # Grayscale: repeat normalized brightness across 3 RGB channels directly
         gray_2d = np.clip(normalized * 255.0, 0, 255).astype(np.uint8)
-        return np.dstack([gray_2d, gray_2d, gray_2d])
+        out = np.empty((*gray_2d.shape, 3), dtype=np.uint8)
+        out[:] = gray_2d[..., np.newaxis]
+        return out
 
     elif colormap == "thermal":
         # Pure NumPy linear interpolation for each RGB channel across thermal anchors
         r = np.interp(normalized, _ANCHOR_POSITIONS, _THERMAL_ANCHORS[:, 0])
         g = np.interp(normalized, _ANCHOR_POSITIONS, _THERMAL_ANCHORS[:, 1])
         b = np.interp(normalized, _ANCHOR_POSITIONS, _THERMAL_ANCHORS[:, 2])
-        rgb = np.dstack([r, g, b])
-        return np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
+        out = np.empty((*normalized.shape, 3), dtype=np.uint8)
+        out[:, :, 0] = np.clip(r * 255.0, 0, 255).astype(np.uint8)
+        out[:, :, 1] = np.clip(g * 255.0, 0, 255).astype(np.uint8)
+        out[:, :, 2] = np.clip(b * 255.0, 0, 255).astype(np.uint8)
+        return out
 
     else:
         raise ValueError(
@@ -75,12 +80,14 @@ def _apply_colormap(normalized: np.ndarray, colormap: str) -> np.ndarray:
 def create_heatmap(
     energy_map: np.ndarray,
     colormap: str = "grayscale",
+    normalized: np.ndarray | None = None,
 ) -> np.ndarray:
     """Convert a 2D numeric energy map into a visual RGB heatmap array.
 
     Args:
         energy_map: 2D NumPy array of shape (height, width) containing numeric energy values.
         colormap: Color mapping to apply. Options: 'grayscale' (default) or 'thermal'.
+        normalized: Optional pre-normalized [0.0, 1.0] map to avoid duplicate normalization.
 
     Returns:
         np.ndarray: 3D NumPy array of shape (height, width, 3) and dtype uint8 representing
@@ -113,17 +120,18 @@ def create_heatmap(
             f"Unsupported colormap '{colormap}'. Supported colormaps: {', '.join(sorted(SUPPORTED_COLORMAPS))}"
         )
 
-    # Normalize safely without modifying the original input array
-    normalized = normalize_energy_map(energy_map)
+    # Normalize safely without modifying the original input array unless already provided
+    norm_map = normalized if normalized is not None else normalize_energy_map(energy_map)
 
     # Apply visualization colormap
-    return _apply_colormap(normalized, colormap_lower)
+    return _apply_colormap(norm_map, colormap_lower)
 
 
 def save_heatmap(
     energy_map: np.ndarray,
     output_path: Union[str, Path],
     colormap: str = "grayscale",
+    normalized: np.ndarray | None = None,
 ) -> Path:
     """Generate and save a heatmap directly to disk.
 
@@ -131,11 +139,12 @@ def save_heatmap(
         energy_map: 2D numeric NumPy array.
         output_path: File path to save heatmap image (.png, .jpg, .jpeg).
         colormap: Visual mapping ('grayscale' or 'thermal').
+        normalized: Optional pre-normalized [0.0, 1.0] map to avoid duplicate normalization.
 
     Returns:
         Path: Absolute path to the saved heatmap image file.
     """
-    heatmap_array = create_heatmap(energy_map, colormap=colormap)
+    heatmap_array = create_heatmap(energy_map, colormap=colormap, normalized=normalized)
     return save_image(heatmap_array, output_path)
 
 
@@ -242,6 +251,211 @@ def save_seam_overlay(
         Path: Absolute path to the saved image file.
     """
     overlay = draw_seam_overlay(image, seam, direction=direction, color=color)
+    return save_image(overlay, output_path)
+
+
+def map_vertical_seams_to_original_mask(
+    orig_height: int,
+    orig_width: int,
+    vertical_seams: Sequence[np.ndarray],
+) -> np.ndarray:
+    """Map sequentially removed vertical seams back to original image coordinates.
+
+    Because each removed vertical seam shifts subsequent columns left by 1,
+    later seam coordinates must be inverted through all earlier removals to
+    locate the exact pixels removed from the original image.
+
+    Args:
+        orig_height: Original image height in pixels.
+        orig_width: Original image width in pixels.
+        vertical_seams: Sequence of vertical seam column-index arrays in removal order.
+
+    Returns:
+        np.ndarray: Boolean mask of shape (orig_height, orig_width) where True
+                    marks every pixel removed during vertical seam carving.
+    """
+    if orig_height <= 0 or orig_width <= 0:
+        raise ValueError(f"Dimensions must be positive, got ({orig_height}, {orig_width})")
+
+    v_mask = np.zeros((orig_height, orig_width), dtype=bool)
+    num_seams = len(vertical_seams)
+    if num_seams == 0:
+        return v_mask
+
+    if num_seams >= orig_width:
+        raise ValueError(
+            f"Number of vertical seams ({num_seams}) must be less than orig_width ({orig_width})"
+        )
+
+    orig_cols = np.empty((num_seams, orig_height), dtype=np.int32)
+    for i, seam in enumerate(vertical_seams):
+        seam_arr = np.asarray(seam, dtype=np.int32)
+        if seam_arr.ndim != 1 or len(seam_arr) != orig_height:
+            raise ValueError(
+                f"Vertical seam {i} has invalid shape {seam_arr.shape}; expected ({orig_height},)"
+            )
+        step_width = orig_width - i
+        if np.any(seam_arr < 0) or np.any(seam_arr >= step_width):
+            raise ValueError(
+                f"Vertical seam {i} indices out of bounds [0, {step_width - 1}]"
+            )
+        orig_cols[i] = seam_arr
+
+    # Invert column-shift index offsets backwards from last removed seam to first
+    for i in range(num_seams - 2, -1, -1):
+        removed_at_step = orig_cols[i]
+        orig_cols[i + 1:] += (orig_cols[i + 1:] >= removed_at_step[np.newaxis, :]).astype(np.int32)
+
+    rows = np.arange(orig_height, dtype=np.int32)[np.newaxis, :]
+    v_mask[rows, orig_cols] = True
+    return v_mask
+
+
+def map_horizontal_seams_to_original_mask(
+    orig_height: int,
+    orig_width: int,
+    v_mask: np.ndarray,
+    horizontal_seams: Sequence[np.ndarray],
+) -> np.ndarray:
+    """Map sequentially removed horizontal seams back to original image coordinates.
+
+    Horizontal seams are computed after vertical seam removal completes (on an
+    intermediate image of width target_width = orig_width - k_v). Each pixel in
+    each horizontal seam is mapped back across both horizontal row shifts and
+    vertical column removals to its exact pixel in the original image.
+
+    Args:
+        orig_height: Original image height in pixels.
+        orig_width: Original image width in pixels.
+        v_mask: Boolean mask (orig_height, orig_width) of pixels removed vertically.
+        horizontal_seams: Sequence of horizontal seam row-index arrays in removal order.
+
+    Returns:
+        np.ndarray: Boolean mask of shape (orig_height, orig_width) where True
+                    marks every pixel removed during horizontal seam carving.
+    """
+    if orig_height <= 0 or orig_width <= 0:
+        raise ValueError(f"Dimensions must be positive, got ({orig_height}, {orig_width})")
+
+    if not isinstance(v_mask, np.ndarray) or v_mask.shape != (orig_height, orig_width) or v_mask.dtype != bool:
+        raise ValueError(
+            f"v_mask must be a boolean array of shape ({orig_height}, {orig_width})"
+        )
+
+    h_mask = np.zeros((orig_height, orig_width), dtype=bool)
+    num_seams = len(horizontal_seams)
+    if num_seams == 0:
+        return h_mask
+
+    if num_seams >= orig_height:
+        raise ValueError(
+            f"Number of horizontal seams ({num_seams}) must be less than orig_height ({orig_height})"
+        )
+
+    # Confirm every row retains the identical post-vertical width
+    row_counts = np.sum(~v_mask, axis=1)
+    target_width = int(row_counts[0])
+    if target_width <= 0 or not np.all(row_counts == target_width):
+        raise ValueError("v_mask must leave an equal number of surviving columns per row")
+
+    orig_rows = np.empty((num_seams, target_width), dtype=np.int32)
+    for j, seam in enumerate(horizontal_seams):
+        seam_arr = np.asarray(seam, dtype=np.int32)
+        if seam_arr.ndim != 1 or len(seam_arr) != target_width:
+            raise ValueError(
+                f"Horizontal seam {j} has invalid shape {seam_arr.shape}; expected ({target_width},)"
+            )
+        step_height = orig_height - j
+        if np.any(seam_arr < 0) or np.any(seam_arr >= step_height):
+            raise ValueError(
+                f"Horizontal seam {j} indices out of bounds [0, {step_height - 1}]"
+            )
+        orig_rows[j] = seam_arr
+
+    # Invert row-shift index offsets backwards from last removed seam to first
+    for j in range(num_seams - 2, -1, -1):
+        removed_at_step = orig_rows[j]
+        orig_rows[j + 1:] += (orig_rows[j + 1:] >= removed_at_step[np.newaxis, :]).astype(np.int32)
+
+    if target_width < orig_width:
+        _, col_indices = np.where(~v_mask)
+        surviving_cols = col_indices.astype(np.int32).reshape(orig_height, target_width)
+        cols_mid = np.arange(target_width, dtype=np.int32)[np.newaxis, :]
+        orig_cols = surviving_cols[orig_rows, cols_mid]
+    else:
+        orig_cols = np.broadcast_to(
+            np.arange(target_width, dtype=np.int32)[np.newaxis, :],
+            orig_rows.shape,
+        )
+
+    h_mask[orig_rows, orig_cols] = True
+    return h_mask
+
+
+def draw_seam_mask_overlay(
+    image: np.ndarray,
+    seam_mask: np.ndarray,
+    color: Union[Tuple[int, int, int], Sequence[int]] = (255, 0, 0),
+    alpha: float = 0.75,
+) -> np.ndarray:
+    """Alpha-blend a boolean seam mask overlay onto an RGB image.
+
+    Preserves underlying image details when multiple seams are overlaid while
+    keeping the seam paths clearly distinguishable.
+
+    Args:
+        image: RGB NumPy array of shape (height, width, 3) and dtype uint8.
+        seam_mask: Boolean mask of shape (height, width).
+        color: RGB tuple/sequence of 3 integers in [0, 255].
+        alpha: Blend factor in [0.0, 1.0]. Higher values make the overlay more opaque.
+
+    Returns:
+        np.ndarray: New RGB uint8 array of shape (height, width, 3).
+    """
+    if not isinstance(image, np.ndarray):
+        raise TypeError(f"Expected image to be a numpy.ndarray, got {type(image).__name__}")
+
+    if image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError(
+            f"Expected RGB image array of shape (height, width, 3), got shape {image.shape}"
+        )
+
+    height, width, _ = image.shape
+    if not isinstance(seam_mask, np.ndarray) or seam_mask.shape != (height, width) or seam_mask.dtype != bool:
+        raise ValueError(
+            f"Expected boolean seam_mask of shape ({height}, {width}), got shape {getattr(seam_mask, 'shape', None)}"
+        )
+
+    if len(color) != 3 or any(not (0 <= int(c) <= 255) for c in color):
+        raise ValueError(f"Color must be a sequence of 3 RGB values in [0, 255], got {color}")
+
+    if not (0.0 <= float(alpha) <= 1.0):
+        raise ValueError(f"alpha must be in [0.0, 1.0], got {alpha}")
+
+    overlay = image.copy()
+    if not np.any(seam_mask) or alpha == 0.0:
+        return overlay
+
+    if alpha >= 1.0:
+        overlay[seam_mask] = np.array(color, dtype=np.uint8)
+    else:
+        base = overlay[seam_mask].astype(np.float64)
+        tint = np.array(color, dtype=np.float64)
+        blended = np.clip(np.round((1.0 - alpha) * base + alpha * tint), 0, 255).astype(np.uint8)
+        overlay[seam_mask] = blended
+
+    return overlay
+
+
+def save_seam_mask_overlay(
+    image: np.ndarray,
+    seam_mask: np.ndarray,
+    output_path: Union[str, Path],
+    color: Union[Tuple[int, int, int], Sequence[int]] = (255, 0, 0),
+    alpha: float = 0.75,
+) -> Path:
+    """Render and save a boolean seam mask overlay image to disk."""
+    overlay = draw_seam_mask_overlay(image, seam_mask, color=color, alpha=alpha)
     return save_image(overlay, output_path)
 
 

@@ -22,7 +22,7 @@ import argparse
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 # Ensure project root is in sys.path so 'algorithm' package is always resolvable
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -32,20 +32,23 @@ if str(PROJECT_ROOT) not in sys.path:
 import numpy as np
 
 from algorithm.energy import compute_energy
-from algorithm.heatmap import save_heatmap, save_seam_overlay
+from algorithm.heatmap import (
+    map_horizontal_seams_to_original_mask,
+    map_vertical_seams_to_original_mask,
+    normalize_energy_map,
+    save_heatmap,
+    save_seam_mask_overlay,
+)
 from algorithm.image_io import (
     MAX_IMAGE_DIMENSION,
     MAX_IMAGE_PIXELS,
-    ImageDimensionError,
     ImageIOError,
     ImageNotFoundError,
-    InvalidImageFormatError,
     get_image_metadata,
     load_image,
     save_image,
 )
 from algorithm.pipeline import resize_height, resize_width
-from algorithm.seam_finder import find_horizontal_seam, find_vertical_seam
 
 # Directory configuration relative to project root
 DEFAULT_INPUT_DIR = PROJECT_ROOT / "uploads"
@@ -206,12 +209,14 @@ def run_seam_carving(
 ) -> Dict[str, Any]:
     """Run the complete seam carving resizing and heatmap generation pipeline.
 
-    Generates five output files:
+    Generates seven output files:
     1. energy_before.png: Raw energy map of the original image (grayscale).
     2. heatmap_before.png: Colorized heatmap of the original image.
     3. energy_after.png: Raw energy map of the final resized image (grayscale).
     4. heatmap_after.png: Colorized heatmap of the final resized image.
-    5. resized.png: The final content-aware resized image.
+    5. seam_vertical.png: Overlay of all removed vertical seams on the original image.
+    6. seam_horizontal.png: Overlay of all removed horizontal seams mapped to original coordinates.
+    7. resized.png: The final content-aware resized image.
 
     Args:
         target_width: Desired output image width in pixels.
@@ -284,41 +289,25 @@ def run_seam_carving(
         f"max={orig_energy.max():.2f}, mean={orig_energy.mean():.2f}"
     )
 
+    orig_norm = normalize_energy_map(orig_energy)
     log(f"Saving raw energy map (before) to: {energy_before_path}")
-    save_heatmap(orig_energy, energy_before_path, colormap="grayscale")
+    save_heatmap(orig_energy, energy_before_path, colormap="grayscale", normalized=orig_norm)
 
     log(f"Saving colorized heatmap (before, {colormap}) to: {heatmap_before_path}")
-    save_heatmap(orig_energy, heatmap_before_path, colormap=colormap)
+    save_heatmap(orig_energy, heatmap_before_path, colormap=colormap, normalized=orig_norm)
+    del orig_norm
 
-    # 5b. Find and save optimal seam visualizations on original image
-    log("\nFinding optimal vertical and horizontal seams on original image...")
-    try:
-        vert_seam = find_vertical_seam(orig_energy)
-        log(f"Saving vertical seam visualization to: {seam_vertical_path}")
-        save_seam_overlay(
-            image, vert_seam, seam_vertical_path, direction="vertical", color=(255, 0, 0)
-        )
-    except Exception as err:
-        log(f"Warning: Could not generate vertical seam visualization: {err}")
-
-    try:
-        horiz_seam = find_horizontal_seam(orig_energy)
-        log(f"Saving horizontal seam visualization to: {seam_horizontal_path}")
-        save_seam_overlay(
-            image, horiz_seam, seam_horizontal_path, direction="horizontal", color=(255, 0, 0)
-        )
-    except Exception as err:
-        log(f"Warning: Could not generate horizontal seam visualization: {err}")
-
-    # 6. Content-aware resizing
+    # 6. Content-aware resizing (recording all removed seam coordinates)
     current_image = image
     seams_w = orig_w - target_w
     seams_h = orig_h - target_h
+    vertical_seams = []
+    horizontal_seams = []
 
     # Width reduction
     if target_w < orig_w:
         log(f"\nResizing width: {orig_w} -> {target_w} (removing {seams_w} vertical seams)...")
-        current_image = resize_width(current_image, target_w)
+        current_image, vertical_seams = resize_width(current_image, target_w, return_seams=True)
         log(f"Width resized to {current_image.shape[1]}px.")
     else:
         log(f"\nWidth matches target ({target_w}px); skipping vertical seam removal.")
@@ -326,10 +315,31 @@ def run_seam_carving(
     # Height reduction
     if target_h < orig_h:
         log(f"\nResizing height: {orig_h} -> {target_h} (removing {seams_h} horizontal seams)...")
-        current_image = resize_height(current_image, target_h)
+        current_image, horizontal_seams = resize_height(current_image, target_h, return_seams=True)
         log(f"Height resized to {current_image.shape[0]}px.")
     else:
         log(f"\nHeight matches target ({target_h}px); skipping horizontal seam removal.")
+
+    # 6b. Map all actually removed seams back to original coordinates and save overlays
+    log("\nGenerating vertical and horizontal seam visualizations (all removed seams)...")
+    try:
+        v_mask = map_vertical_seams_to_original_mask(orig_h, orig_w, vertical_seams)
+        log(f"Saving vertical seams visualization ({seams_w} removed) to: {seam_vertical_path}")
+        save_seam_mask_overlay(
+            image, v_mask, seam_vertical_path, color=(255, 0, 0), alpha=0.75
+        )
+    except Exception as err:
+        v_mask = np.zeros((orig_h, orig_w), dtype=bool)
+        log(f"Warning: Could not generate vertical seam visualization: {err}")
+
+    try:
+        h_mask = map_horizontal_seams_to_original_mask(orig_h, orig_w, v_mask, horizontal_seams)
+        log(f"Saving horizontal seams visualization ({seams_h} removed) to: {seam_horizontal_path}")
+        save_seam_mask_overlay(
+            image, h_mask, seam_horizontal_path, color=(255, 0, 0), alpha=0.75
+        )
+    except Exception as err:
+        log(f"Warning: Could not generate horizontal seam visualization: {err}")
 
     # 7. Verify final dimensions
     out_h, out_w, _ = current_image.shape
@@ -346,11 +356,13 @@ def run_seam_carving(
         f"max={final_energy.max():.2f}, mean={final_energy.mean():.2f}"
     )
 
+    final_norm = normalize_energy_map(final_energy)
     log(f"Saving raw energy map (after) to: {energy_after_path}")
-    save_heatmap(final_energy, energy_after_path, colormap="grayscale")
+    save_heatmap(final_energy, energy_after_path, colormap="grayscale", normalized=final_norm)
 
     log(f"Saving colorized heatmap (after, {colormap}) to: {heatmap_after_path}")
-    save_heatmap(final_energy, heatmap_after_path, colormap=colormap)
+    save_heatmap(final_energy, heatmap_after_path, colormap=colormap, normalized=final_norm)
+    del final_norm
 
     # 9. Save final resized image
     log(f"\nSaving final resized image to: {resized_output_path}")
@@ -386,6 +398,7 @@ def run_seam_carving(
         "horizontal_seams_removed": seams_h,
         "has_vertical_seams": seams_w > 0,
         "has_horizontal_seams": seams_h > 0,
+        "seam_visualization_mode": "all_mapped_to_original",
         "elapsed_time_seconds": elapsed_time,
         "resized_image_path": resized_output_path,
         "energy_before_path": energy_before_path,

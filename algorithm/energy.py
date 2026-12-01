@@ -77,47 +77,54 @@ def compute_energy(image: np.ndarray) -> np.ndarray:
     if not np.issubdtype(image.dtype, np.number):
         raise ValueError(f"Image array must contain numeric data, got dtype {image.dtype}")
 
-    if not np.all(np.isfinite(image)):
+    # Integer arrays cannot contain NaN or infinite values
+    if not np.issubdtype(image.dtype, np.integer) and not np.all(np.isfinite(image)):
         raise ValueError("Image array contains NaN or infinite values")
 
     # Edge cases: 1x1, 1xW, or Hx1
     if height == 1 and width == 1:
         return np.zeros((1, 1), dtype=np.float64)
 
-    # Border padding: pads 1 pixel on top, bottom, left, right.
-    # Uses linear extrapolation to ensure boundaries have the same gradient response
-    # as interior central differences for constant linear gradients.
-    padded = np.empty((height + 2, width + 2, 3), dtype=np.float64)
-    padded[1:-1, 1:-1, :] = image
-
-    if height > 1:
-        padded[0, 1:-1, :] = 2.0 * image[0, :, :] - image[1, :, :]
-        padded[-1, 1:-1, :] = 2.0 * image[-1, :, :] - image[-2, :, :]
-    else:
-        padded[0, 1:-1, :] = image[0, :, :]
-        padded[-1, 1:-1, :] = image[-1, :, :]
+    # For uint8 images, pixel differences are within [-255, 255] ([-510, 510] at extrapolated
+    # borders), so total squared differences never exceed 6 * 510^2 = 1,560,600 < 2^24.
+    # Computing squared gradients in float32 avoids precision loss while doubling throughput
+    # and eliminating the (H+2, W+2, 3) float64 padded copy and einsum overhead.
+    work_dtype = np.float32 if image.dtype == np.uint8 else np.float64
+    arr = image.astype(work_dtype, copy=False) if image.dtype != np.uint8 else image.astype(np.float32)
+    energy_sq = np.zeros((height, width), dtype=work_dtype)
 
     if width > 1:
-        padded[1:-1, 0, :] = 2.0 * image[:, 0, :] - image[:, 1, :]
-        padded[1:-1, -1, :] = 2.0 * image[:, -1, :] - image[:, -2, :]
-    else:
-        padded[1:-1, 0, :] = image[:, 0, :]
-        padded[1:-1, -1, :] = image[:, -1, :]
+        if width > 2:
+            dx_in = arr[:, 2:, :] - arr[:, :-2, :]
+            np.square(dx_in, out=dx_in)
+            np.add(dx_in[:, :, 0], dx_in[:, :, 1], out=energy_sq[:, 1:-1])
+            energy_sq[:, 1:-1] += dx_in[:, :, 2]
+            del dx_in
 
-    # Central differences along x (horizontal) and y (vertical)
-    # dx is diff between right neighbor and left neighbor
-    # dy is diff between bottom neighbor and top neighbor
-    dx = padded[1:-1, 2:, :] - padded[1:-1, :-2, :]
-    # Sum of squared channel differences via einsum avoids allocating
-    # anonymous 3D float64 intermediate arrays for dx ** 2
-    energy = np.einsum("ijk,ijk->ij", dx, dx)
-    del dx
+        # Extrapolated borders: Delta_x = 2 * (col_adj - col_edge) -> square = 4 * diff^2
+        dx_l = arr[:, 1, :] - arr[:, 0, :]
+        np.square(dx_l, out=dx_l)
+        energy_sq[:, 0] = 4.0 * (dx_l[:, 0] + dx_l[:, 1] + dx_l[:, 2])
 
-    dy = padded[2:, 1:-1, :] - padded[:-2, 1:-1, :]
-    energy += np.einsum("ijk,ijk->ij", dy, dy)
-    del dy, padded
+        dx_r = arr[:, -1, :] - arr[:, -2, :]
+        np.square(dx_r, out=dx_r)
+        energy_sq[:, -1] = 4.0 * (dx_r[:, 0] + dx_r[:, 1] + dx_r[:, 2])
 
-    # In-place square root directly into the energy map buffer
-    np.sqrt(energy, out=energy)
+    if height > 1:
+        if height > 2:
+            dy_in = arr[2:, :, :] - arr[:-2, :, :]
+            np.square(dy_in, out=dy_in)
+            energy_sq[1:-1, :] += dy_in[:, :, 0]
+            energy_sq[1:-1, :] += dy_in[:, :, 1]
+            energy_sq[1:-1, :] += dy_in[:, :, 2]
+            del dy_in
 
-    return energy
+        dy_t = arr[1, :, :] - arr[0, :, :]
+        np.square(dy_t, out=dy_t)
+        energy_sq[0, :] += 4.0 * (dy_t[:, 0] + dy_t[:, 1] + dy_t[:, 2])
+
+        dy_b = arr[-1, :, :] - arr[-2, :, :]
+        np.square(dy_b, out=dy_b)
+        energy_sq[-1, :] += 4.0 * (dy_b[:, 0] + dy_b[:, 1] + dy_b[:, 2])
+
+    return np.sqrt(energy_sq, dtype=np.float64)

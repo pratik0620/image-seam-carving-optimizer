@@ -114,44 +114,43 @@ def find_vertical_seam(energy_map: np.ndarray) -> np.ndarray:
     # Cast to float64 to prevent overflow during cumulative additions
     energy_float = energy_map.astype(np.float64, copy=False)
 
-    # M[y, x] stores minimum cumulative energy to reach pixel (y, x)
-    cum_energy = np.empty((height, width), dtype=np.float64)
-    cum_energy[0, :] = energy_float[0, :]
-
     # P[y, x] stores predecessor choice relative to column x:
     # 0 for left (x - 1), 1 for center (x), 2 for right (x + 1).
-    # Using int8 saves 87.5% memory compared to int64 for large images.
     predecessors = np.empty((height, width), dtype=np.int8)
 
-    # Pre-allocate candidate matrix of shape (3, width) once outside the loop
-    # to eliminate per-row array allocation and stacking overhead.
-    # Candidates for column x are:
-    #   0: left   (x - 1, defined for x in [1, W - 1])
-    #   1: center (x,     defined for x in [0, W - 1])
-    #   2: right  (x + 1, defined for x in [0, W - 2])
-    candidates = np.empty((3, width), dtype=np.float64)
-    candidates[0, 0] = np.inf
-    candidates[2, -1] = np.inf
+    # Use rolling 1D row buffers with inf sentinels so the active DP row
+    # stays in L1 CPU cache instead of allocating a full (height, width) float64 table.
+    prev_padded = np.empty(width + 2, dtype=np.float64)
+    prev_padded[0] = np.inf
+    prev_padded[-1] = np.inf
+    prev_padded[1:-1] = energy_float[0, :]
 
-    # Dynamic Programming: forward pass to compute M and P
+    min_lc = np.empty(width, dtype=np.float64)
+    min_all = np.empty(width, dtype=np.float64)
+    curr_row = np.empty(width, dtype=np.float64)
+
+    left = prev_padded[:-2]
+    center = prev_padded[1:-1]
+    right = prev_padded[2:]
+
+    # Dynamic Programming: forward pass updating rolling cumulative cost and P.
+    # Deterministic tie-breaking preference: left (0) > center (1) > right (2).
     for y in range(1, height):
-        prev_row = cum_energy[y - 1, :]
+        np.minimum(left, center, out=min_lc)
+        np.minimum(min_lc, right, out=min_all)
 
-        candidates[0, 1:] = prev_row[:-1]
-        candidates[1, :] = prev_row
-        candidates[2, :-1] = prev_row[1:]
+        ch = (center < left).view(np.int8)
+        ch[right < min_lc] = 2
+        predecessors[y] = ch
 
-        # argmin along axis 0 deterministically selects the leftmost predecessor
-        # (0: left > 1: center > 2: right) on cost ties.
-        choice = candidates.argmin(axis=0)
-        cum_energy[y, :] = energy_float[y, :] + candidates.min(axis=0)
-        predecessors[y, :] = choice
+        np.add(energy_float[y, :], min_all, out=curr_row)
+        prev_padded[1:-1] = curr_row
 
     # Backtracking: reconstruct seam from bottom to top
     seam = np.empty(height, dtype=np.int64)
 
     # Step 1: find minimal cost in the bottom row (leftmost index on tie)
-    seam[height - 1] = int(np.argmin(cum_energy[height - 1, :]))
+    seam[height - 1] = int(np.argmin(prev_padded[1:-1]))
 
     # Step 2: trace optimal path upward using predecessor choices
     # Since choice is in {0, 1, 2}, the step offset is choice - 1 in {-1, 0, 1}

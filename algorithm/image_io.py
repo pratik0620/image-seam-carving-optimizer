@@ -6,9 +6,8 @@ Ensures images are represented as consistent RGB NumPy arrays of shape (height, 
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import Any, Dict, Tuple, Union
+from typing import Any, Dict, Union
 
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -113,18 +112,18 @@ def load_image(file_path: Union[str, Path]) -> np.ndarray:
                 background = Image.new("RGB", img.size, (255, 255, 255))
                 # Use alpha channel as mask
                 background.paste(img, mask=img.split()[3])
-                rgb_img = background
+                arr = np.array(background, dtype=np.uint8)
             elif img.mode != "RGB":
                 rgb_img = img.convert("RGB")
+                arr = np.array(rgb_img, dtype=np.uint8)
             else:
-                rgb_img = img.copy()
+                # np.array(..., dtype=np.uint8) allocates an independent contiguous array directly
+                arr = np.array(img, dtype=np.uint8)
 
     except (UnidentifiedImageError, SyntaxError) as e:
         raise InvalidImageFormatError(f"Cannot identify image file '{path}': {e}") from e
     except OSError as e:
         raise CorruptedImageError(f"Corrupted or truncated image file '{path}': {e}") from e
-
-    arr = np.array(rgb_img, dtype=np.uint8)
 
     # Validate shape
     if arr.ndim != 3 or arr.shape[2] != 3:
@@ -269,6 +268,7 @@ def save_image(
             img = img.convert("RGB")
         img.save(path, format="JPEG", quality=quality)
     else:
-        img.save(path, format="PNG")
+        # compress_level=1 yields identical lossless PNG pixels at ~2.5x faster encoding speed
+        img.save(path, format="PNG", compress_level=1)
 
     return path

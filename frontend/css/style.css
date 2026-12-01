@@ -555,6 +555,13 @@ body.modal-open {
   color: var(--color-accent-teal);
 }
 
+.preset-pill.active {
+  background-color: var(--color-accent-light);
+  border-color: var(--color-accent-teal);
+  color: var(--color-accent-teal);
+  font-weight: 600;
+}
+
 .projection-note {
   display: flex;
   align-items: center;
@@ -853,17 +860,6 @@ body.modal-open {
   padding: 0.15rem 0.5rem;
   border-radius: var(--radius-sm);
   font-weight: 600;
-}
-
-.mock-tag {
-  font-size: 0.6875rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.15rem 0.45rem;
-  background-color: var(--color-page-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-secondary);
 }
 
 .result-image-stage {
